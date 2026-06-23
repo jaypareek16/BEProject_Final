@@ -19,6 +19,7 @@ import {
 import Link from "next/link"
 import {
   CaseChatDataSummary,
+  confidenceScoresFromApi,
   isExtractedDataComplete,
   VedantTypingDots,
 } from "@/components/case-chat-data-summary"
@@ -161,6 +162,7 @@ export default function ClientDashboard() {
   /** Vedant / python-pdf-service extraction (same API contract as temlet_filler-new_branch). */
   const [extractedData, setExtractedData] = useState<Record<string, string>>({})
   const extractedRef = useRef<Record<string, string>>({})
+  const [confidenceScores, setConfidenceScores] = useState<Record<string, number>>({})
   const [vedantLoading, setVedantLoading] = useState(false)
   const [vedantError, setVedantError] = useState<string | null>(null)
   const [summaryOpen, setSummaryOpen] = useState(true)
@@ -368,6 +370,7 @@ export default function ClientDashboard() {
   useEffect(() => {
     if (selectedRequestId != null) {
       setExtractedData({})
+      setConfidenceScores({})
       setVedantError(null)
       setVakApprovedAt(null)
       void loadChat(selectedRequestId)
@@ -375,6 +378,7 @@ export default function ClientDashboard() {
     } else {
       setChatMessages([])
       setExtractedData({})
+      setConfidenceScores({})
       setVakApprovedAt(null)
     }
   }, [selectedRequestId, loadChat, loadVakalatnamaStatus])
@@ -481,7 +485,11 @@ export default function ClientDashboard() {
             body: JSON.stringify({ message: transcript }),
           })
           const text = await res.text()
-          let json: { extracted_data?: Record<string, unknown>; message?: string }
+          let json: {
+            extracted_data?: Record<string, unknown>
+            confidence_scores?: { field: string; confidence: number }[]
+            message?: string
+          }
           try {
             json = text ? (JSON.parse(text) as typeof json) : {}
           } catch {
@@ -492,6 +500,9 @@ export default function ClientDashboard() {
           }
           if (json.extracted_data) {
             setExtractedData((prev) => mergeExtractedFromApi(prev, json.extracted_data))
+          }
+          if (json.confidence_scores) {
+            setConfidenceScores(confidenceScoresFromApi(json.confidence_scores))
           }
         } else {
           const prevPayload = toClarifyPreviousData(extractedRef.current)
@@ -511,7 +522,11 @@ export default function ClientDashboard() {
             }),
           })
           const text = await res.text()
-          let json: { extracted_data?: Record<string, unknown>; message?: string }
+          let json: {
+            extracted_data?: Record<string, unknown>
+            confidence_scores?: { field: string; confidence: number }[]
+            message?: string
+          }
           try {
             json = text ? (JSON.parse(text) as typeof json) : {}
           } catch {
@@ -522,6 +537,12 @@ export default function ClientDashboard() {
           }
           if (json.extracted_data) {
             setExtractedData((prev) => mergeExtractedFromApi(prev, json.extracted_data))
+          }
+          if (json.confidence_scores) {
+            setConfidenceScores((prev) => ({
+              ...prev,
+              ...confidenceScoresFromApi(json.confidence_scores),
+            }))
           }
         }
       } catch (e) {
@@ -894,12 +915,19 @@ export default function ClientDashboard() {
                         <div className="lg:col-span-1 min-h-[200px]">
                           <CaseChatDataSummary
                             data={extractedData}
-                            onFieldChange={(key, value) =>
+                            confidenceScores={confidenceScores}
+                            onFieldChange={(key, value) => {
                               setExtractedData((prev) => ({
                                 ...prev,
                                 [key]: value,
                               }))
-                            }
+                              if (value.trim()) {
+                                setConfidenceScores((prev) => ({
+                                  ...prev,
+                                  [key]: 1,
+                                }))
+                              }
+                            }}
                             isOpen={summaryOpen}
                             onToggle={() => setSummaryOpen((o) => !o)}
                             approvedAt={vakApprovedAt}

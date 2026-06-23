@@ -7,7 +7,21 @@ export type AiChatFabProps = {
   audienceLabel: string
 }
 
-type ChatMsg = { role: "user" | "assistant"; content: string }
+type ChatMsg = {
+  role: "user" | "assistant"
+  content: string
+  confidence?: number
+}
+
+function ragConfidenceBadgeClass(confidence: number): string {
+  if (confidence >= 0.7) {
+    return "bg-green-500/15 text-green-800 dark:text-green-300"
+  }
+  if (confidence >= 0.5) {
+    return "bg-amber-500/15 text-amber-800 dark:text-amber-200"
+  }
+  return "bg-destructive/10 text-destructive"
+}
 
 export function AiChatFab({ audienceLabel }: AiChatFabProps) {
   const [open, setOpen] = useState(false)
@@ -34,11 +48,16 @@ export function AiChatFab({ audienceLabel }: AiChatFabProps) {
     let assistantAccum = ""
     setMessages((m) => [...m, { role: "assistant", content: "" }])
 
-    const patchAssistant = (content: string) => {
+    const patchAssistant = (content: string, confidence?: number) => {
       setMessages((m) => {
         const next = [...m]
         const last = next[next.length - 1]
-        if (last?.role === "assistant") last.content = content
+        if (last?.role === "assistant") {
+          last.content = content
+          if (confidence !== undefined) {
+            last.confidence = confidence
+          }
+        }
         return next
       })
     }
@@ -75,8 +94,11 @@ export function AiChatFab({ audienceLabel }: AiChatFabProps) {
               const data = JSON.parse(line.slice(6)) as {
                 type?: string
                 content?: string
+                score?: number
               }
-              if (data.type === "token" && data.content) {
+              if (data.type === "confidence" && typeof data.score === "number") {
+                patchAssistant(assistantAccum, data.score)
+              } else if (data.type === "token" && data.content) {
                 assistantAccum += data.content
                 patchAssistant(assistantAccum)
               } else if (data.type === "error" && data.content) {
@@ -93,8 +115,11 @@ export function AiChatFab({ audienceLabel }: AiChatFabProps) {
             const data = JSON.parse(buffer.slice(6)) as {
               type?: string
               content?: string
+              score?: number
             }
-            if (data.type === "token" && data.content) {
+            if (data.type === "confidence" && typeof data.score === "number") {
+              patchAssistant(assistantAccum, data.score)
+            } else if (data.type === "token" && data.content) {
               assistantAccum += data.content
               patchAssistant(assistantAccum)
             }
@@ -106,9 +131,11 @@ export function AiChatFab({ audienceLabel }: AiChatFabProps) {
         const json = (await res.json()) as {
           response?: string
           error?: string
+          confidence?: number
         }
         patchAssistant(
-          json.response ?? json.error ?? "Unexpected response from bot."
+          json.response ?? json.error ?? "Unexpected response from bot.",
+          json.confidence
         )
       }
     } catch (e) {
@@ -167,6 +194,16 @@ export function AiChatFab({ audienceLabel }: AiChatFabProps) {
                   <p className="whitespace-pre-wrap break-words">
                     {m.content || (sending && i === messages.length - 1 ? "…" : "")}
                   </p>
+                  {m.role === "assistant" && m.confidence != null && (
+                    <p className="mt-2 pt-2 border-t border-border/50">
+                      <span
+                        className={`inline-flex items-center text-[10px] px-1.5 py-0.5 rounded font-medium tabular-nums ${ragConfidenceBadgeClass(m.confidence)}`}
+                        title="Average cosine similarity of retrieved Bare Acts chunks to your question"
+                      >
+                        Retrieval confidence: {(m.confidence * 100).toFixed(0)}%
+                      </span>
+                    </p>
+                  )}
                 </div>
               </div>
             ))}

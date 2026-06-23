@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { CheckCircle2, FileText, Loader2, Sparkles } from "lucide-react"
+import { confidenceScoresFromApi } from "@/components/case-chat-data-summary"
 
 export type ChatLine = {
   id: number
@@ -47,6 +48,7 @@ export function VakalatnamaCasePanel({
   const [saving, setSaving] = useState(false)
   /** Filled only from Vedant `extracted_data` (+ user edits). Keys = union of known Vedant fields. */
   const [fields, setFields] = useState<Record<string, string>>({})
+  const [confidenceScores, setConfidenceScores] = useState<Record<string, number>>({})
   const [vedantMeta, setVedantMeta] = useState<{
     message?: string
     missing_fields?: string[]
@@ -116,6 +118,9 @@ export function VakalatnamaCasePanel({
     const ex = json.extracted_data ?? {}
     setFields(flattenExtracted(ex as Record<string, unknown>))
     setLastExtractedForClarify(ex as Record<string, unknown>)
+    if (json.confidence_scores) {
+      setConfidenceScores(confidenceScoresFromApi(json.confidence_scores))
+    }
     setVedantMeta({
       message: json.message,
       missing_fields: json.missing_fields,
@@ -245,6 +250,9 @@ export function VakalatnamaCasePanel({
 
   const setField = (key: string, value: string) => {
     setFields((prev) => ({ ...prev, [key]: value }))
+    if (value.trim()) {
+      setConfidenceScores((prev) => ({ ...prev, [key]: 1 }))
+    }
   }
 
   return (
@@ -325,7 +333,22 @@ export function VakalatnamaCasePanel({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[260px] overflow-y-auto pr-1">
         {fieldKeysOrdered.map((key) => (
           <label key={key} className="flex flex-col gap-0.5 text-[11px]">
-            <span className="text-muted-foreground">{labelForKey(key)}</span>
+            <span className="text-muted-foreground flex items-center gap-1.5">
+              {labelForKey(key)}
+              {fields[key]?.trim() && confidenceScores[key] != null && (
+                <span
+                  className={`text-[10px] px-1 py-0.5 rounded tabular-nums ${
+                    confidenceScores[key] >= 0.85
+                      ? "bg-green-500/15 text-green-800 dark:text-green-300"
+                      : confidenceScores[key] >= 0.6
+                        ? "bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                        : "bg-destructive/10 text-destructive"
+                  }`}
+                >
+                  {(confidenceScores[key] * 100).toFixed(0)}%
+                </span>
+              )}
+            </span>
             <input
               value={fields[key] ?? ""}
               onChange={(e) => setField(key, e.target.value)}

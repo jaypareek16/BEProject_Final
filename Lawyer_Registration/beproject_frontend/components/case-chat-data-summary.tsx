@@ -39,8 +39,33 @@ export function isExtractedDataComplete(data: Record<string, string>): boolean {
   })
 }
 
+export function confidenceScoresFromApi(
+  scores: { field: string; confidence: number }[] | undefined
+): Record<string, number> {
+  const map: Record<string, number> = {}
+  if (!scores) return map
+  for (const s of scores) {
+    if (s.field && typeof s.confidence === "number") {
+      map[s.field] = s.confidence
+    }
+  }
+  return map
+}
+
+function confidenceBadgeClass(confidence: number): string {
+  if (confidence >= 0.85) {
+    return "bg-green-500/15 text-green-800 dark:text-green-300"
+  }
+  if (confidence >= 0.6) {
+    return "bg-amber-500/15 text-amber-800 dark:text-amber-200"
+  }
+  return "bg-destructive/10 text-destructive"
+}
+
 type Props = {
   data: Record<string, string>
+  /** Per-field extraction confidence (0–1) from Vedant NER. */
+  confidenceScores?: Record<string, number>
   /** Called when the user edits a value (NER corrections before approve). */
   onFieldChange: (fieldKey: string, value: string) => void
   isOpen: boolean
@@ -58,6 +83,7 @@ const LONG_TEXT_FIELDS = new Set([
 
 export function CaseChatDataSummary({
   data,
+  confidenceScores = {},
   onFieldChange,
   isOpen,
   onToggle,
@@ -115,13 +141,14 @@ export function CaseChatDataSummary({
 
           <p className="text-[11px] text-muted-foreground leading-snug">
             Values come from AI extraction — edit any field if something looks wrong, then
-            approve.
+            approve. Confidence % reflects how well each value matches your chat text.
           </p>
 
           <div className="space-y-3 max-h-[min(420px,50vh)] overflow-y-auto pr-1">
             {Object.keys(FIELD_LABELS).map((key) => {
               const { hasValue, isRequired } = getFieldStatus(key)
               const value = data[key] ?? ""
+              const confidence = confidenceScores[key]
               const locked = !!approvedAt
               const commonClass =
                 "w-full text-xs rounded-md border bg-background px-2 py-1.5 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/25 disabled:opacity-70 disabled:cursor-not-allowed " +
@@ -147,6 +174,14 @@ export function CaseChatDataSummary({
                         }`}
                       >
                         {hasValue ? "✓" : "Required"}
+                      </span>
+                    )}
+                    {hasValue && confidence != null && (
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded font-medium tabular-nums ${confidenceBadgeClass(confidence)}`}
+                        title="Extraction confidence"
+                      >
+                        {(confidence * 100).toFixed(0)}%
                       </span>
                     )}
                   </div>

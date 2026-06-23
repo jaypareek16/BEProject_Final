@@ -52,6 +52,13 @@ REQUIRED FIELDS: client_name, advocate_name, court_name, case_number, opponent_n
 
 CRITICAL: Extract EVERY detail you can find. Do not leave any information unextracted. If information is present in the text, you MUST extract it.
 
+CONFIDENCE SCORING RULES (for confidence_scores array):
+- Include one entry for EVERY non-empty field in extracted_data
+- 0.95-1.0: value is stated verbatim or nearly verbatim in the message
+- 0.70-0.94: clearly implied or paraphrased from the message
+- 0.40-0.69: inferred or uncertain
+- confidence must be a decimal number between 0 and 1 (e.g. 0.97, not 97)
+
 Always respond with valid JSON in this exact format:
 {
   \"extracted_data\": {
@@ -344,6 +351,92 @@ def _enhance_extraction_with_patterns(response: Dict[str, Any], original_text: s
     return response
 
 
+def _build_source_text(
+    user_message: str, conversation_history: List[Dict[str, str]] | None = None
+) -> str:
+    parts: List[str] = []
+    for msg in conversation_history or []:
+        content = msg.get("content", "")
+        if content and str(content).strip():
+            parts.append(str(content))
+    if user_message and user_message.strip():
+        parts.append(user_message.strip())
+    return "\n\n".join(parts)
+
+
+def _value_in_source(value: str, source_text: str) -> tuple[bool, bool]:
+    """Return (verbatim_match, partial_match) against source text."""
+    val = value.strip()
+    if not val:
+        return False, False
+
+    text_lower = source_text.lower()
+    val_lower = val.lower()
+    if val_lower in text_lower:
+        return True, False
+
+    parts = [p for p in re.split(r"\s+", val_lower) if len(p) > 2]
+    if not parts:
+        return False, False
+    if all(part in text_lower for part in parts):
+        return False, True
+    if any(part in text_lower for part in parts):
+        return False, True
+    return False, False
+
+
+def _compute_confidence_scores(
+    extracted: Dict[str, Any],
+    source_text: str,
+    llm_scores: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    llm_by_field: Dict[str, float] = {}
+    for item in llm_scores:
+        if isinstance(item, dict) and item.get("field"):
+            try:
+                llm_by_field[str(item["field"])] = float(item.get("confidence", 0.5))
+            except (TypeError, ValueError):
+                llm_by_field[str(item["field"])] = 0.5
+
+    scores: List[Dict[str, Any]] = []
+    for field in ALL_FIELDS:
+        value = extracted.get(field)
+        if value is None or str(value).strip() == "":
+            continue
+
+        val = str(value).strip()
+        verbatim, partial = _value_in_source(val, source_text)
+        llm_conf = llm_by_field.get(field, 0.5)
+
+        if verbatim:
+            confidence = 0.95
+        elif partial:
+            confidence = max(0.65, min(0.85, llm_conf))
+        else:
+            confidence = min(0.55, llm_conf)
+
+        scores.append(
+            {
+                "field": field,
+                "value": val,
+                "confidence": round(confidence, 2),
+            }
+        )
+    return scores
+
+
+def _finalize_extraction_response(
+    response: Dict[str, Any], source_text: str
+) -> Dict[str, Any]:
+    enhanced = _enhance_extraction_with_patterns(response, source_text)
+    enhanced["confidence_scores"] = _compute_confidence_scores(
+        enhanced["extracted_data"],
+        source_text,
+        enhanced.get("confidence_scores") or [],
+    )
+    return enhanced
+
+
 def _generate_questions_for_missing_fields(missing_fields: List[str]) -> List[str]:
     questions: List[str] = []
     priority_order = [
@@ -383,7 +476,7 @@ def extract_entities(user_message: str) -> Dict[str, Any]:
     )
     parsed = _parse_json_response(content)
     normalized = _normalize_extraction_response(parsed)
-    return _enhance_extraction_with_patterns(normalized, user_message)
+    return _finalize_extraction_response(normalized, user_message)
 
 
 def clarify_entities(
@@ -422,4 +515,5 @@ def clarify_entities(
         }
     )
 
-    return _enhance_extraction_with_patterns(normalized, user_message)
+    source_text = _build_source_text(user_message, conversation_history)
+    return _finalize_extraction_response(normalized, source_text)

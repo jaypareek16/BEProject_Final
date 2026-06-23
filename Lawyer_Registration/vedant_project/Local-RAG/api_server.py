@@ -4,7 +4,6 @@ import json
 import re
 import os
 from bare_acts_chatbot import (
-    InLegalBERTEmbedder,
     rag_fusion_retrieve,
     get_act_names,
     build_context,
@@ -14,12 +13,13 @@ from bare_acts_chatbot import (
     TOP_K
 )
 import requests
+from embedder import BareActsEmbedder
 
 app = Flask(__name__, static_folder='.')
 CORS(app)
 
 # Initialize embedder once
-embedder = InLegalBERTEmbedder()
+embedder = BareActsEmbedder()
 
 def extract_sources_from_response(response_text: str) -> list:
     """Extract source citations from the response text."""
@@ -90,12 +90,13 @@ def chat():
             return jsonify({'error': 'Message cannot be empty'}), 400
         
         # Retrieve documents using RAG-Fusion (silently, no printing)
-        chunks, metas = rag_fusion_retrieve(user_query, embedder, TOP_K, silent=True)
+        chunks, metas, avg_similarity = rag_fusion_retrieve(user_query, embedder, TOP_K, silent=True)
         
         if not chunks:
             return jsonify({
                 'response': 'No results found in the index. Please ensure the index has been built.',
-                'sources': []
+                'sources': [],
+                'confidence': 0.0,
             })
         
         # Build context and prompt
@@ -105,6 +106,7 @@ def chat():
         
         # Stream the response
         def generate():
+            yield f"data: {json.dumps({'type': 'confidence', 'score': avg_similarity})}\n\n"
             full_response = ""
             error_occurred = False
             for chunk in stream_ollama_response(GEN_MODEL, prompt, TEMPERATURE):

@@ -4,10 +4,11 @@ import json
 import textwrap
 import requests
 import chromadb
+import numpy as np
 from typing import List, Tuple, Dict
 from collections import defaultdict
-from transformers import AutoTokenizer, AutoModel
-import torch
+
+from embedder import BareActsEmbedder
 
 PERSIST_DIR = os.environ.get("BARE_ACTS_INDEX_DIR", "bare_acts_index")
 COLLECTION_NAME = os.environ.get("BARE_ACTS_COLLECTION", "bare_acts_collection")
@@ -18,53 +19,6 @@ MAX_CONTEXT_CHARS = int(os.environ.get("MAX_CONTEXT_CHARS", "8000"))
 TEMPERATURE = float(os.environ.get("TEMPERATURE", "0.2"))
 NUM_QUERY_VARIATIONS = int(os.environ.get("NUM_QUERY_VARIATIONS", "3"))
 RRF_K = int(os.environ.get("RRF_K", "60"))
-
-
-class InLegalBERTEmbedder:
-    
-    def __init__(self, model_name="law-ai/InLegalBERT"):
-        self.model_name = model_name
-        self.tokenizer = None
-        self.model = None
-        self.device = None
-        self._initialized = False
-    
-    def _initialize(self):
-
-        if self._initialized:
-            return
-        
-        print(f"Loading InLegalBERT model: {self.model_name}...")
-        self.tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-        self.model = AutoModel.from_pretrained(self.model_name)
-        self.model.eval()
-        
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.model.to(self.device)
-        print(f"Model loaded on device: {self.device}")
-        self._initialized = True
-    
-    def encode(self, texts):
-        self._initialize()
-        
-        if isinstance(texts, str):
-            texts = [texts]
-        
-        encoded = self.tokenizer(
-            texts,
-            padding=True,
-            truncation=True,
-            max_length=512,
-            return_tensors="pt"
-        ).to(self.device)
-        
-        with torch.no_grad():
-            outputs = self.model(**encoded)
-            embeddings = outputs.last_hidden_state.mean(dim=1).cpu().numpy()
-        
-        if len(texts) == 1:
-            return embeddings[0].tolist()
-        return [emb.tolist() for emb in embeddings]
 
 
 def load_collection():
@@ -93,7 +47,7 @@ def generate_query_variations(original_query: str, num_variations: int = NUM_QUE
     return variations[:num_variations]
 
 
-def retrieve_single_query(query: str, embedder: InLegalBERTEmbedder, top_k: int = TOP_K) -> Tuple[List[str], List[dict], List[str]]:
+def retrieve_single_query(query: str, embedder: BareActsEmbedder, top_k: int = TOP_K) -> Tuple[List[str], List[dict], List[str]]:
     collection = load_collection()
     
     # Generate embedding
@@ -137,7 +91,33 @@ def reciprocal_rank_fusion(all_results: List[Tuple[List[str], List[dict], List[s
     return results
 
 
-def rag_fusion_retrieve(query: str, embedder: InLegalBERTEmbedder, top_k: int = TOP_K, silent: bool = False) -> Tuple[List[str], List[dict]]:
+def compute_average_cosine_similarity(
+    query: str, chunks: List[str], embedder: BareActsEmbedder
+) -> float:
+    """Average cosine similarity between the user query and retrieved chunk texts."""
+    if not chunks:
+        return 0.0
+
+    q_emb = np.array(embedder.encode(query), dtype=np.float64)
+    q_norm = np.linalg.norm(q_emb)
+    if q_norm == 0:
+        return 0.0
+
+    chunk_embs = embedder.encode(chunks)
+    sims: List[float] = []
+    for c_emb in chunk_embs:
+        c = np.array(c_emb, dtype=np.float64)
+        c_norm = np.linalg.norm(c)
+        if c_norm == 0:
+            continue
+        sims.append(float(np.dot(q_emb, c) / (q_norm * c_norm)))
+
+    if not sims:
+        return 0.0
+    return round(sum(sims) / len(sims), 4)
+
+
+def rag_fusion_retrieve(query: str, embedder: BareActsEmbedder, top_k: int = TOP_K, silent: bool = False) -> Tuple[List[str], List[dict], float]:
 
     query_variations = generate_query_variations(query, NUM_QUERY_VARIATIONS)
     
@@ -153,7 +133,7 @@ def rag_fusion_retrieve(query: str, embedder: InLegalBERTEmbedder, top_k: int = 
             all_results.append((docs, metas, ids))
     
     if not all_results:
-        return [], []
+        return [], [], 0.0
     
     # Apply RRF
     fused_results = reciprocal_rank_fusion(all_results, RRF_K)
@@ -162,8 +142,9 @@ def rag_fusion_retrieve(query: str, embedder: InLegalBERTEmbedder, top_k: int = 
     top_results = fused_results[:top_k]
     docs = [doc for doc, _, _ in top_results]
     metas = [meta for _, meta, _ in top_results]
+    avg_similarity = compute_average_cosine_similarity(query, docs, embedder)
     
-    return docs, metas
+    return docs, metas, avg_similarity
 
 
 def build_context(chunks: List[str], metas: List[dict]) -> str:
@@ -270,7 +251,7 @@ def print_sources_preview(chunks: List[str], metas: List[dict]):
 def main():
     print_header()
     
-    embedder = InLegalBERTEmbedder()
+    embedder = BareActsEmbedder()
     
     while True:
         try:
@@ -286,13 +267,14 @@ def main():
         if not user_q:
             continue
 
-        chunks, metas = rag_fusion_retrieve(user_q, embedder, TOP_K)
+        chunks, metas, avg_similarity = rag_fusion_retrieve(user_q, embedder, TOP_K)
         
         if not chunks:
             print("No results found in the index. Did you run build_index.py?")
             continue
 
         print_sources_preview(chunks, metas)
+        print(f"  Average retrieval similarity: {avg_similarity * 100:.1f}%")
 
         act_names = get_act_names(metas)
         
