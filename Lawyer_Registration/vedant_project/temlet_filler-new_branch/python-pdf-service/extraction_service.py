@@ -459,6 +459,147 @@ def _generate_questions_for_missing_fields(missing_fields: List[str]) -> List[st
     return questions or ["Please provide the missing information."]
 
 
+REVIEW_SYSTEM_PROMPT = """You are a legal document quality reviewer. You receive:
+1. A set of extracted Vakalatnama fields (JSON).
+2. The source text (case chat transcript between client and AI assistant).
+
+For EACH non-empty field, evaluate:
+- **Correctness**: Does the value match what the client said in the conversation?
+- **Suitability**: Is this value appropriate for a Vakalatnama (e.g., client vs opponent vs advocate are not swapped)?
+- **Confidence score**: 0.0–1.0 (0.95+ = clearly stated and correct, 0.70–0.94 = implied/likely correct, 0.40–0.69 = uncertain, <0.40 = possibly wrong or mismatched).
+
+Return ONLY valid JSON in this exact format:
+{
+  "field_reviews": [
+    {
+      "field": "client_name",
+      "value": "...",
+      "confidence": 0.95,
+      "note": "Matches case chat",
+      "needs_attention": false
+    }
+  ],
+  "overall_confidence": 0.87,
+  "summary": "Brief overall assessment of the extraction quality.",
+  "fields_needing_attention": ["field1", "field2"]
+}
+
+Rules:
+- Include ALL non-empty fields.
+- Set needs_attention=true when confidence < 0.60.
+- fields_needing_attention must list field names where needs_attention is true.
+- Be concise in notes (max 15 words each).
+- overall_confidence is the mean of all field confidences."""
+
+
+def review_approved_extraction(
+    extracted_data: Dict[str, Any],
+    source_text: str,
+) -> Dict[str, Any]:
+    """Score each extracted Vakalatnama field for correctness and suitability.
+
+    Uses a two-pass approach:
+    1. Text-evidence score (reuses _compute_confidence_scores logic).
+    2. LLM semantic review via Ollama (REVIEW_SYSTEM_PROMPT).
+    Final per-field confidence = min(text_score, llm_score) when both exist.
+    Fields with final confidence < 0.60 are flagged as needing attention.
+    """
+    # Pass 1: text-evidence scores (no prior LLM scores yet)
+    text_scores_list = _compute_confidence_scores(extracted_data, source_text, [])
+    text_scores_by_field: Dict[str, float] = {
+        item["field"]: item["confidence"] for item in text_scores_list
+    }
+
+    # Pass 2: LLM semantic review
+    non_empty = {k: v for k, v in extracted_data.items() if v and str(v).strip()}
+    review_user_msg = (
+        f"Extracted fields:\n{json.dumps(non_empty, indent=2)}\n\n"
+        f"Case chat source text:\n{source_text[:6000]}"
+    )
+    try:
+        llm_content = _call_llm(
+            [
+                {"role": "system", "content": REVIEW_SYSTEM_PROMPT},
+                {"role": "user", "content": review_user_msg},
+            ]
+        )
+        llm_result = _parse_json_response(llm_content)
+    except Exception:  # noqa: BLE001
+        # Fall back to text-only scores if LLM fails
+        llm_result = {}
+
+    raw_field_reviews = llm_result.get("field_reviews") or []
+    llm_by_field: Dict[str, Dict[str, Any]] = {}
+    if isinstance(raw_field_reviews, list):
+        for item in raw_field_reviews:
+            if isinstance(item, dict) and item.get("field"):
+                llm_by_field[str(item["field"])] = item
+
+    # Merge: conservative min(text, llm) when both present
+    merged_reviews = []
+    for field, value in non_empty.items():
+        text_conf = text_scores_by_field.get(field)
+        llm_entry = llm_by_field.get(field, {})
+        try:
+            llm_conf: float | None = float(llm_entry.get("confidence", 0.5)) if llm_entry else None
+        except (TypeError, ValueError):
+            llm_conf = None
+
+        if text_conf is not None and llm_conf is not None:
+            final_conf = round(min(text_conf, llm_conf), 2)
+        elif text_conf is not None:
+            final_conf = round(text_conf, 2)
+        elif llm_conf is not None:
+            final_conf = round(llm_conf, 2)
+        else:
+            final_conf = 0.5
+
+        note = str(llm_entry.get("note", "")) if llm_entry else ""
+        if not note:
+            if final_conf >= 0.85:
+                note = "Matches case chat"
+            elif final_conf >= 0.60:
+                note = "Partially supported by chat"
+            else:
+                note = "Not clearly found in conversation"
+
+        needs_attention = final_conf < 0.60
+        merged_reviews.append(
+            {
+                "field": field,
+                "value": str(value),
+                "confidence": final_conf,
+                "note": note,
+                "needs_attention": needs_attention,
+            }
+        )
+
+    fields_needing_attention = [r["field"] for r in merged_reviews if r["needs_attention"]]
+    overall_confidence = (
+        round(sum(r["confidence"] for r in merged_reviews) / len(merged_reviews), 2)
+        if merged_reviews
+        else 0.0
+    )
+
+    llm_summary = str(llm_result.get("summary", "")).strip() if llm_result else ""
+    if not llm_summary:
+        if fields_needing_attention:
+            llm_summary = (
+                f"Review complete. {len(fields_needing_attention)} field(s) may need attention: "
+                + ", ".join(fields_needing_attention[:3])
+                + ("…" if len(fields_needing_attention) > 3 else ".")
+            )
+        else:
+            llm_summary = "All fields appear correctly extracted from the case conversation."
+
+    return {
+        "field_reviews": merged_reviews,
+        "overall_confidence": overall_confidence,
+        "summary": llm_summary,
+        "fields_needing_attention": fields_needing_attention,
+    }
+
+
 def extract_entities(user_message: str) -> Dict[str, Any]:
     content = _call_llm(
         [

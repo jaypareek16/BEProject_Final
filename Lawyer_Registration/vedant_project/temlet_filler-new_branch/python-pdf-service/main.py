@@ -17,7 +17,7 @@ ROOT_DIR = os.path.dirname(BASE_DIR)
 load_dotenv(os.path.join(ROOT_DIR, ".env"))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
-from extraction_service import clarify_entities, extract_entities
+from extraction_service import clarify_entities, extract_entities, review_approved_extraction
 from pdf_service import generate_vakalatnama_pdf
 
 
@@ -67,6 +67,11 @@ class GeneratePdfRequest(BaseModel):
 class RenderRequest(BaseModel):
     form_key: str
     data: Dict[str, Any]
+
+
+class ReviewRequest(BaseModel):
+    extracted_data: ExtractedData
+    source_text: str  # case chat transcript
 
 
 app = FastAPI(title="Vakalatnama FastAPI Backend", version="2.0.0")
@@ -205,6 +210,21 @@ def api_get_pdf(pdf_id: str):
             "Content-Disposition": f'attachment; filename="vakalatnama-{pdf_id}.pdf"'
         },
     )
+
+
+@app.post("/api/review")
+def api_review(req: ReviewRequest):
+    if not req.source_text or not req.source_text.strip():
+        return _error_response(400, "source_text is required", "source_text is required")
+
+    try:
+        result = review_approved_extraction(
+            req.extracted_data.model_dump(),
+            req.source_text,
+        )
+        return result
+    except Exception as exc:  # noqa: BLE001
+        return _error_response(500, "Failed to review extraction", str(exc))
 
 
 @app.get("/api/health")
