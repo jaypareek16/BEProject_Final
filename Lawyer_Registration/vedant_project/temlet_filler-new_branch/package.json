@@ -1,0 +1,12 @@
+{
+  "name": "vakalatnama-generator",
+  "version": "1.0.0",
+  "description": "Automated Vakalatnama form generation using Ollama DeepSeek-R1 7B",
+  "scripts": {
+    "dev": "npm run dev:backend",
+    "dev:backend": "cd python-pdf-service && python -m uvicorn main:app --reload --host 0.0.0.0 --port 3001",
+    "install:all": "npm install && python -m pip install -r requirements.txt"
+  }
+}
+
+

@@ -1,0 +1,425 @@
+import json
+import os
+import re
+from typing import Any, Dict, List
+
+import requests
+
+OLLAMA_API_URL = os.getenv(
+    "OLLAMA_API_URL", "http://localhost:11434/v1/chat/completions"
+)
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma3:1b")
+
+SYSTEM_PROMPT = """You are an expert legal document information extraction assistant. Your task is to carefully read user input and extract ALL available information about their legal case and Power of Attorney document.
+
+EXTRACTION RULES:
+1. Read the ENTIRE user message carefully - do not skip any details
+2. Extract information even if it's mentioned casually or in different formats
+3. Look for synonyms and variations (e.g., \"lawyer\" = advocate, \"case no\" = case_number)
+4. Extract partial information if full details aren't available
+5. Be thorough - extract EVERY piece of information you can find
+
+FIELDS TO EXTRACT:
+
+CLIENT INFORMATION:
+- client_name: Full name of the client (look for \"My name is\", \"I am\", \"name\", etc.)
+- client_age: Age in years (look for \"I'm 45\", \"age 45\", \"45 years old\", etc.)
+- client_occupation: Job or profession (look for \"businessman\", \"engineer\", \"teacher\", etc.)
+- client_address: Complete address (look for street, city, state, etc.)
+
+ADVOCATE INFORMATION:
+- advocate_name: Lawyer's name (look for \"lawyer\", \"advocate\", \"attorney\", \"counsel\")
+- advocate_registration_number: Bar Council registration number (look for \"registration\", \"bar council\", \"reg no\")
+- advocate_contact: Phone or email (look for phone numbers, email addresses)
+
+COURT INFORMATION:
+- court_name: Name of the court (look for \"District Court\", \"High Court\", \"Supreme Court\", etc.)
+- case_number: Case number (look for \"case 456\", \"case no 456\", \"case number 456\", etc.)
+- case_year: Year the case was filed (look for \"2024\", \"of 2024\", \"case 456/2024\")
+- jurisdiction: Court jurisdiction if mentioned
+
+OPPONENT INFORMATION:
+- opponent_name: Name of opposing party (look for \"defendant\", \"respondent\", \"opponent\", \"against\")
+- opponent_address: Opponent's address if mentioned
+- opponent_occupation: Opponent's occupation if mentioned
+
+CASE DETAILS:
+- case_type: Type of case - must be one of: \"civil\", \"criminal\", or \"appeal\"
+- agreed_fee: Fee amount (look for \"fee\", \"₹\", \"rupees\", \"amount\")
+- case_description: Brief description of the case
+
+REQUIRED FIELDS: client_name, advocate_name, court_name, case_number, opponent_name, case_year
+
+CRITICAL: Extract EVERY detail you can find. Do not leave any information unextracted. If information is present in the text, you MUST extract it.
+
+Always respond with valid JSON in this exact format:
+{
+  \"extracted_data\": {
+    \"client_name\": \"...\",
+    \"client_age\": \"...\",
+    \"advocate_name\": \"...\",
+    \"court_name\": \"...\",
+    \"case_number\": \"...\",
+    \"case_year\": \"...\",
+    \"opponent_name\": \"...\"
+  },
+  \"missing_fields\": [\"field1\", \"field2\"],
+  \"confidence_scores\": [{\"field\": \"client_name\", \"confidence\": 0.95, \"value\": \"Rajesh Sharma\"}],
+  \"clarifying_questions\": [\"Question 1\", \"Question 2\"],
+  \"message\": \"Human-readable response summarizing what was extracted\"
+}"""
+
+ALL_FIELDS = [
+    "client_name",
+    "client_age",
+    "client_occupation",
+    "client_address",
+    "advocate_name",
+    "advocate_registration_number",
+    "advocate_contact",
+    "court_name",
+    "case_number",
+    "case_year",
+    "jurisdiction",
+    "opponent_name",
+    "opponent_address",
+    "opponent_occupation",
+    "case_type",
+    "agreed_fee",
+    "case_description",
+]
+
+REQUIRED_FIELDS = [
+    "client_name",
+    "advocate_name",
+    "court_name",
+    "case_number",
+    "opponent_name",
+    "case_year",
+]
+
+
+FIELD_QUESTIONS = {
+    "client_name": "What is your full name?",
+    "client_age": "What is your age?",
+    "client_address": "What is your complete address?",
+    "advocate_name": "What is your advocate's or lawyer's name?",
+    "advocate_registration_number": "Do you have your advocate's Bar Council registration number?",
+    "advocate_contact": "What is your advocate's contact information (phone or email)?",
+    "court_name": "Which court is handling your case?",
+    "case_number": "What is your case number?",
+    "case_year": "What year was the case filed?",
+    "opponent_name": "Who is the opposing party (defendant/respondent) in this case?",
+    "opponent_address": "What is the opposing party's address?",
+    "jurisdiction": "What is the jurisdiction of the court?",
+    "case_type": "What type of case is this? (civil/criminal/appeal)",
+    "agreed_fee": "What is the agreed fee amount for this case?",
+    "case_description": "Can you briefly describe the nature of your case?",
+}
+
+
+def _call_llm(messages: List[Dict[str, str]]) -> Any:
+    response = requests.post(
+        OLLAMA_API_URL,
+        json={
+            "model": OLLAMA_MODEL,
+            "messages": messages,
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"},
+        },
+        headers={"Content-Type": "application/json"},
+        timeout=180,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    choices = payload.get("choices") or []
+    if not choices:
+        raise RuntimeError("Ollama returned no choices")
+
+    message = choices[0].get("message") or {}
+    content = message.get("content", "")
+    if not content:
+        raise RuntimeError("Ollama returned an empty response")
+    return content
+
+
+def _parse_json_response(content: Any) -> Dict[str, Any]:
+    if isinstance(content, dict):
+        return content
+
+    if isinstance(content, str):
+        try:
+            return json.loads(content)
+        except json.JSONDecodeError:
+            match = re.search(r"\{[\s\S]*\}", content)
+            if match:
+                return json.loads(match.group(0))
+
+    raise ValueError("Failed to parse JSON response from Ollama")
+
+
+def _normalize_extraction_response(data: Dict[str, Any]) -> Dict[str, Any]:
+    extracted = data.get("extracted_data") or {}
+    normalized_data: Dict[str, Any] = {}
+
+    for field in ALL_FIELDS:
+        value = extracted.get(field, "")
+        if field == "case_type":
+            if value in {"civil", "criminal", "appeal"}:
+                normalized_data[field] = value
+            else:
+                normalized_data[field] = None
+        else:
+            normalized_data[field] = "" if value is None else str(value)
+
+    missing_fields = [
+        field
+        for field in REQUIRED_FIELDS
+        if not normalized_data.get(field) or str(normalized_data.get(field)).strip() == ""
+    ]
+
+    raw_scores = data.get("confidence_scores") or []
+    confidence_scores = []
+    if isinstance(raw_scores, list):
+        for item in raw_scores:
+            confidence_scores.append(
+                {
+                    "field": item.get("field", "") if isinstance(item, dict) else "",
+                    "confidence": (
+                        float(item.get("confidence", 0.5))
+                        if isinstance(item, dict)
+                        else 0.5
+                    ),
+                    "value": item.get("value", "") if isinstance(item, dict) else "",
+                }
+            )
+
+    raw_questions = data.get("clarifying_questions")
+    if isinstance(raw_questions, list):
+        clarifying_questions = [str(q) for q in raw_questions if str(q).strip()]
+    elif raw_questions:
+        clarifying_questions = [str(raw_questions)]
+    else:
+        clarifying_questions = []
+
+    if not clarifying_questions and missing_fields:
+        clarifying_questions = _generate_questions_for_missing_fields(missing_fields)
+
+    return {
+        "extracted_data": normalized_data,
+        "missing_fields": missing_fields,
+        "confidence_scores": confidence_scores,
+        "clarifying_questions": clarifying_questions,
+        "message": data.get("message", "Information extracted successfully."),
+    }
+
+
+def _enhance_extraction_with_patterns(response: Dict[str, Any], original_text: str) -> Dict[str, Any]:
+    extracted = dict(response["extracted_data"])
+    updated = False
+
+    if not extracted.get("case_number"):
+        patterns = [
+            r"case\s+(?:no|number)?\s*:?\s*(\d+)",
+            r"case\s+(\d+)",
+            r"(\d+)\s+of\s+\d{4}",
+            r"(\d+)\/\d{4}",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, original_text, re.IGNORECASE)
+            if match:
+                extracted["case_number"] = match.group(1)
+                updated = True
+                break
+
+    if not extracted.get("case_year"):
+        patterns = [
+            r"\b(\d{4})\b",
+            r"of\s+(\d{4})",
+            r"\/(\d{4})",
+            r"case\s+\d+\s+of\s+(\d{4})",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, original_text, re.IGNORECASE)
+            if match:
+                year = int(match.group(1))
+                if 2000 <= year <= 2100:
+                    extracted["case_year"] = str(year)
+                    updated = True
+                    break
+
+    if not extracted.get("client_age"):
+        patterns = [
+            r"(?:i'?m|i am|age|aged)\s+(\d+)",
+            r"(\d+)\s+years?\s+(?:old)?",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, original_text, re.IGNORECASE)
+            if match:
+                age = int(match.group(1))
+                if 18 <= age <= 120:
+                    extracted["client_age"] = str(age)
+                    updated = True
+                    break
+
+    if not extracted.get("client_name"):
+        patterns = [
+            r"(?:my name is|i am|i'm|name is|i'm called)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)",
+            r"(?:client|plaintiff|appellant):\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, original_text, re.IGNORECASE)
+            if match and len(match.group(1).split()) >= 2:
+                extracted["client_name"] = match.group(1).strip()
+                updated = True
+                break
+
+    if not extracted.get("advocate_name"):
+        patterns = [
+            r"(?:lawyer|advocate|attorney|counsel|my lawyer|my advocate)\s+(?:is|name is|:)?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)",
+            r"(?:advocate|lawyer):\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, original_text, re.IGNORECASE)
+            if match and len(match.group(1).split()) >= 2:
+                extracted["advocate_name"] = match.group(1).strip()
+                updated = True
+                break
+
+    if not extracted.get("opponent_name"):
+        patterns = [
+            r"(?:defendant|respondent|opponent|opposing party|against)\s+(?:is|name is|:)?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)",
+            r"(?:defendant|respondent):\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, original_text, re.IGNORECASE)
+            if match and len(match.group(1).split()) >= 2:
+                extracted["opponent_name"] = match.group(1).strip()
+                updated = True
+                break
+
+    if not extracted.get("court_name"):
+        patterns = [
+            r"(?:court of|in the court of|at|court)\s+([A-Z][^,\.]+(?:Court|court)[^,\.]*)",
+            r"([A-Z][^,\.]*(?:District|High|Supreme|Session|Magistrate)\s+Court[^,\.]*)",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, original_text, re.IGNORECASE)
+            if match and "Court" in match.group(1):
+                extracted["court_name"] = match.group(1).strip()
+                updated = True
+                break
+
+    if not extracted.get("agreed_fee"):
+        patterns = [
+            r"(?:fee|amount|rupees?|₹|rs\.?)\s*(?:is|of)?\s*:?\s*(\d+(?:,\d+)*(?:\.\d+)?)",
+            r"(\d+(?:,\d+)*(?:\.\d+)?)\s*(?:rupees?|₹|rs\.?)",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, original_text, re.IGNORECASE)
+            if match:
+                extracted["agreed_fee"] = match.group(1).replace(",", "")
+                updated = True
+                break
+
+    if not extracted.get("case_type"):
+        if re.search(r"\bcivil\b", original_text, re.IGNORECASE):
+            extracted["case_type"] = "civil"
+            updated = True
+        elif re.search(r"\bcriminal\b", original_text, re.IGNORECASE):
+            extracted["case_type"] = "criminal"
+            updated = True
+        elif re.search(r"\bappeal\b", original_text, re.IGNORECASE):
+            extracted["case_type"] = "appeal"
+            updated = True
+
+    if updated:
+        response["extracted_data"] = extracted
+        response["missing_fields"] = [
+            field
+            for field in REQUIRED_FIELDS
+            if not extracted.get(field) or str(extracted.get(field)).strip() == ""
+        ]
+
+    return response
+
+
+def _generate_questions_for_missing_fields(missing_fields: List[str]) -> List[str]:
+    questions: List[str] = []
+    priority_order = [
+        "client_name",
+        "advocate_name",
+        "court_name",
+        "case_number",
+        "opponent_name",
+        "case_year",
+    ]
+
+    for field in priority_order:
+        if field in missing_fields and len(questions) < 3:
+            questions.append(FIELD_QUESTIONS.get(field, f"What is the {field.replace('_', ' ')}?"))
+
+    for field in missing_fields:
+        if field not in priority_order and len(questions) < 3 and field in FIELD_QUESTIONS:
+            questions.append(FIELD_QUESTIONS[field])
+
+    return questions or ["Please provide the missing information."]
+
+
+def extract_entities(user_message: str) -> Dict[str, Any]:
+    content = _call_llm(
+        [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    "Carefully extract ALL information from this message:\n\n"
+                    f"{user_message}\n\n"
+                    "Remember: Extract EVERY detail you can find. "
+                    "Be thorough and do not miss any information."
+                ),
+            },
+        ]
+    )
+    parsed = _parse_json_response(content)
+    normalized = _normalize_extraction_response(parsed)
+    return _enhance_extraction_with_patterns(normalized, user_message)
+
+
+def clarify_entities(
+    previous_data: Dict[str, Any],
+    user_message: str,
+    conversation_history: List[Dict[str, str]],
+) -> Dict[str, Any]:
+    clarify_prompt = (
+        f"Previous extracted data: {json.dumps(previous_data)}\n\n"
+        f"User's new message: {user_message}\n\n"
+        "Analyze the new message and:\n"
+        "1. Extract any new information and merge with previous data\n"
+        "2. Update confidence scores\n"
+        "3. Identify ALL remaining missing required fields\n"
+        "4. Generate 2-3 natural, conversational clarifying questions for the most important missing fields\n"
+        "5. Make questions specific and easy to answer\n\n"
+        "IMPORTANT: If there are ANY missing required fields, you MUST generate clarifying_questions. "
+        "Do not skip this step.\n\n"
+        "Respond with JSON in the same format as before."
+    )
+
+    messages: List[Dict[str, str]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages.extend(conversation_history or [])
+    messages.append({"role": "user", "content": clarify_prompt})
+
+    content = _call_llm(messages)
+    parsed = _parse_json_response(content)
+
+    merged = dict(previous_data)
+    merged.update(parsed.get("extracted_data") or {})
+
+    normalized = _normalize_extraction_response(
+        {
+            **parsed,
+            "extracted_data": merged,
+        }
+    )
+
+    return _enhance_extraction_with_patterns(normalized, user_message)

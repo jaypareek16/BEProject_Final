@@ -1,0 +1,205 @@
+{
+  "pages": [
+    {
+      "page_number": 1,
+      "pdf_width": 612,
+      "pdf_height": 936
+    },
+    {
+      "page_number": 2,
+      "pdf_width": 612,
+      "pdf_height": 936
+    }
+  ],
+  "form_fields": [
+    {
+      "page_number": 1,
+      "description": "Court name",
+      "field_label": "Court Name",
+      "label_bounding_box": [
+        107.3,
+        127.9,
+        211.7,
+        139.9
+      ],
+      "entry_bounding_box": [
+        212.0,
+        127.9,
+        517.4,
+        139.9
+      ],
+      "entry_text": {
+        "text": "Civil Judge, Senior Division, Mumbai",
+        "font_size": 11
+      }
+    },
+    {
+      "page_number": 1,
+      "description": "Suit / Appeal / CWP number",
+      "field_label": "Suit Number",
+      "label_bounding_box": [
+        107.3,
+        155.5,
+        220.9,
+        167.5
+      ],
+      "entry_bounding_box": [
+        221.0,
+        155.5,
+        436.7,
+        167.5
+      ],
+      "entry_text": {
+        "text": "Civil Suit No. 245 of 2026",
+        "font_size": 11
+      }
+    },
+    {
+      "page_number": 1,
+      "description": "Plaintiff / Petitioner name",
+      "field_label": "Plaintiff",
+      "label_bounding_box": [
+        107.3,
+        183.1,
+        133.0,
+        195.1
+      ],
+      "entry_bounding_box": [
+        107.3,
+        197.0,
+        413.1,
+        209.0
+      ],
+      "entry_text": {
+        "text": "Ramesh Kumar Sharma",
+        "font_size": 11
+      }
+    },
+    {
+      "page_number": 1,
+      "description": "Defendant / Respondent name",
+      "field_label": "Defendant",
+      "label_bounding_box": [
+        283.7,
+        238.3,
+        344.9,
+        250.3
+      ],
+      "entry_bounding_box": [
+        107.3,
+        265.9,
+        413.1,
+        277.9
+      ],
+      "entry_text": {
+        "text": "Suresh Mehta & Sons",
+        "font_size": 11
+      }
+    },
+    {
+      "page_number": 1,
+      "description": "Client name inline after I/We",
+      "field_label": "Client Name",
+      "label_bounding_box": [
+        107.3,
+        307.4,
+        387.6,
+        319.4
+      ],
+      "entry_bounding_box": [
+        387.6,
+        307.4,
+        519.1,
+        319.4
+      ],
+      "entry_text": {
+        "text": "Ramesh Kumar Sharma",
+        "font_size": 11
+      }
+    },
+    {
+      "page_number": 1,
+      "description": "Client full address (second blank line)",
+      "field_label": "Client Address",
+      "label_bounding_box": [
+        107.3,
+        321.1,
+        200.0,
+        333.1
+      ],
+      "entry_bounding_box": [
+        107.3,
+        335.0,
+        515.3,
+        347.0
+      ],
+      "entry_text": {
+        "text": "S/o. Mohan Lal Sharma, 14-B, Marine Lines, Mumbai - 400002",
+        "font_size": 11
+      }
+    },
+    {
+      "page_number": 1,
+      "description": "Client role / designation (above named ___)",
+      "field_label": "Client Role",
+      "label_bounding_box": [
+        107.3,
+        335.0,
+        191.8,
+        347.0
+      ],
+      "entry_bounding_box": [
+        191.8,
+        348.7,
+        425.4,
+        360.7
+      ],
+      "entry_text": {
+        "text": "Plaintiff",
+        "font_size": 11
+      }
+    },
+    {
+      "page_number": 2,
+      "description": "Day of signing",
+      "field_label": "Day",
+      "label_bounding_box": [
+        413.0,
+        335.0,
+        449.7,
+        347.0
+      ],
+      "entry_bounding_box": [
+        449.7,
+        335.0,
+        521.3,
+        347.0
+      ],
+      "entry_text": {
+        "text": "28th",
+        "font_size": 11
+      }
+    },
+    {
+      "page_number": 2,
+      "description": "Month and year of signing",
+      "field_label": "Month Year",
+      "label_bounding_box": [
+        107.3,
+        348.7,
+        140.8,
+        360.7
+      ],
+      "entry_bounding_box": [
+        140.8,
+        348.7,
+        239.5,
+        360.7
+      ],
+      "entry_text": {
+        "text": "March 2026",
+        "font_size": 11
+      }
+    }
+  ]
+}

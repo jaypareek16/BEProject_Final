@@ -1,0 +1,10 @@
+flask
+flask-cors
+requests
+chromadb
+PyPDF2
+transformers
+torch
+sentence-transformers
+
+
