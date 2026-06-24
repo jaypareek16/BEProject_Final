@@ -23,8 +23,13 @@ import {
   LogOut,
   MapPin,
   ChevronDown,
+  Bot,
 } from "lucide-react";
-import { AiChatFab } from "@/components/ai-chat-fab";
+import { AiChatFab } from "@/components/ai-chat-fab"
+import {
+  VakalatnamaAiReviewPanel,
+  type ReviewResult,
+} from "@/components/vakalatnama-ai-review-panel";
 
 type LawyerDashboardStats = {
   lawyerFullName?: string;
@@ -204,6 +209,18 @@ export default function LawyerDashboard() {
   const [lawyerChatSendingId, setLawyerChatSendingId] = useState<number | null>(
     null
   );
+  /** Per-request AI review state */
+  const [reviewLoadingId, setReviewLoadingId] = useState<number | null>(null);
+  const [reviewResultByRequest, setReviewResultByRequest] = useState<
+    Record<number, ReviewResult>
+  >({});
+  const [reviewErrorByRequest, setReviewErrorByRequest] = useState<
+    Record<number, string>
+  >({});
+  const [reviewOpenByRequest, setReviewOpenByRequest] = useState<
+    Record<number, boolean>
+  >({});
+  const [notifyingId, setNotifyingId] = useState<number | null>(null);
   /** Scroll containers for each case chat — only adjust scrollTop here, never scrollIntoView (that moves the whole page). */
   const lawyerChatScrollRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const [dashboardStats, setDashboardStats] = useState<LawyerDashboardStats | null>(
@@ -751,6 +768,162 @@ export default function LawyerDashboard() {
       }
     },
     [lawyerId, lawyerChatInputByRequest, loadLawyerChatForRequest]
+  );
+
+  const runAiReview = useCallback(
+    async (requestId: number) => {
+      if (lawyerId == null) return;
+      setReviewLoadingId(requestId);
+      setReviewErrorByRequest((prev) => {
+        const next = { ...prev };
+        delete next[requestId];
+        return next;
+      });
+      setReviewOpenByRequest((prev) => ({ ...prev, [requestId]: true }));
+      try {
+        // 1. Fetch approved extraction data
+        const vakaRes = await fetch(
+          `/api/vakalatnama/${requestId}?lawyerId=${encodeURIComponent(String(lawyerId))}`,
+          { cache: "no-store" }
+        );
+        const vakaText = await vakaRes.text();
+        let vakaPayload: { approved?: boolean; extractedData?: Record<string, unknown> };
+        try {
+          vakaPayload = vakaText ? JSON.parse(vakaText) : {};
+        } catch {
+          setReviewErrorByRequest((prev) => ({
+            ...prev,
+            [requestId]: "Invalid response when fetching Vakalatnama data.",
+          }));
+          return;
+        }
+        if (!vakaPayload.approved || !vakaPayload.extractedData) {
+          setReviewErrorByRequest((prev) => ({
+            ...prev,
+            [requestId]: "Client has not approved their Vakalatnama data yet.",
+          }));
+          return;
+        }
+
+        // 2. Build source text from case chat (CLIENT messages only for stronger signal)
+        const chatMessages = lawyerChatByRequest[requestId] ?? [];
+        const sourceText = chatMessages
+          .filter((m) => m.senderRole === "CLIENT")
+          .map((m) => m.body)
+          .join("\n\n");
+
+        if (!sourceText.trim()) {
+          setReviewErrorByRequest((prev) => ({
+            ...prev,
+            [requestId]: "No client chat messages found to review against.",
+          }));
+          return;
+        }
+
+        // 3. Call AI review endpoint
+        const reviewRes = await fetch("/api/vedant/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            extracted_data: vakaPayload.extractedData,
+            source_text: sourceText,
+          }),
+        });
+        const reviewText = await reviewRes.text();
+        if (!reviewRes.ok) {
+          setReviewErrorByRequest((prev) => ({
+            ...prev,
+            [requestId]: reviewText.slice(0, 300) || "AI review service error.",
+          }));
+          return;
+        }
+        let result: ReviewResult;
+        try {
+          result = JSON.parse(reviewText) as ReviewResult;
+        } catch {
+          setReviewErrorByRequest((prev) => ({
+            ...prev,
+            [requestId]: "Invalid response from AI review service.",
+          }));
+          return;
+        }
+        setReviewResultByRequest((prev) => ({ ...prev, [requestId]: result }));
+      } catch (e) {
+        setReviewErrorByRequest((prev) => ({
+          ...prev,
+          [requestId]:
+            e instanceof Error ? e.message : "AI review failed. Check your connection.",
+        }));
+      } finally {
+        setReviewLoadingId(null);
+      }
+    },
+    [lawyerId, lawyerChatByRequest]
+  );
+
+  const notifyClientViaChat = useCallback(
+    async (requestId: number) => {
+      if (lawyerId == null) return;
+      const result = reviewResultByRequest[requestId];
+      if (!result || result.fields_needing_attention.length === 0) return;
+
+      const FIELD_LABELS: Record<string, string> = {
+        client_name: "Client Name",
+        client_age: "Client Age",
+        client_occupation: "Client Occupation",
+        client_address: "Client Address",
+        advocate_name: "Advocate Name",
+        advocate_registration_number: "Advocate Registration No.",
+        advocate_contact: "Advocate Contact",
+        court_name: "Court Name",
+        case_number: "Case Number",
+        case_year: "Case Year",
+        jurisdiction: "Jurisdiction",
+        opponent_name: "Opponent Name",
+        opponent_address: "Opponent Address",
+        opponent_occupation: "Opponent Occupation",
+        case_type: "Case Type",
+        agreed_fee: "Agreed Fee",
+        case_description: "Case Description",
+      };
+
+      const fieldLines = result.fields_needing_attention.map((f) => {
+        const review = result.field_reviews.find((r) => r.field === f);
+        const label = FIELD_LABELS[f] ?? f;
+        return `• ${label}${review?.note ? ` — ${review.note}` : ""}`;
+      });
+
+      const message = [
+        "AI review of your Vakalatnama details found fields that may need correction:",
+        ...fieldLines,
+        "",
+        "Please update these in your Data summary and re-approve.",
+      ].join("\n");
+
+      setNotifyingId(requestId);
+      try {
+        const res = await fetch(`/api/case-chat/${requestId}/lawyer`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lawyerId, message }),
+        });
+        const errText = await res.text();
+        if (!res.ok) {
+          alert(errText.length < 300 ? errText : "Could not send notification.");
+          return;
+        }
+        await loadLawyerChatForRequest(requestId);
+        setTimeout(() => {
+          const el = lawyerChatScrollRefs.current[requestId];
+          if (el) el.scrollTop = el.scrollHeight;
+        }, 64);
+      } catch {
+        alert("Could not send notification. Check your connection.");
+      } finally {
+        setNotifyingId(null);
+      }
+    },
+    [lawyerId, reviewResultByRequest, loadLawyerChatForRequest]
   );
 
   const stats = useMemo(() => {
@@ -1344,6 +1517,42 @@ export default function LawyerDashboard() {
                               )}
                             </dl>
                             <div className="mt-4 pt-3 border-t border-border space-y-2">
+                              {/* AI Review button */}
+                              <button
+                                type="button"
+                                disabled={
+                                  lawyerId == null ||
+                                  reviewLoadingId === row.requestId ||
+                                  vakalatnamaApprovalListLoading ||
+                                  !vakalatnamaClientApprovedByRequest[row.requestId]
+                                }
+                                onClick={() => {
+                                  if (reviewOpenByRequest[row.requestId] && reviewResultByRequest[row.requestId]) {
+                                    // Toggle off if already showing results
+                                    setReviewOpenByRequest((prev) => ({
+                                      ...prev,
+                                      [row.requestId]: false,
+                                    }));
+                                  } else {
+                                    void runAiReview(row.requestId);
+                                  }
+                                }}
+                                title={
+                                  vakalatnamaClientApprovedByRequest[row.requestId]
+                                    ? "Run AI review on approved Vakalatnama fields"
+                                    : "Available after the client approves Vakalatnama details"
+                                }
+                                className="inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 px-3 py-2 text-xs font-medium hover:bg-amber-500/20 disabled:opacity-50"
+                              >
+                                {reviewLoadingId === row.requestId ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Bot className="w-4 h-4" />
+                                )}
+                                {reviewOpenByRequest[row.requestId] && reviewResultByRequest[row.requestId]
+                                  ? "Hide AI Review"
+                                  : "AI Review"}
+                              </button>
                               <button
                                 type="button"
                                 disabled={
@@ -1384,6 +1593,21 @@ export default function LawyerDashboard() {
                                     {vakalatnamaFeedback.text}
                                   </p>
                                 )}
+                              {/* AI Review panel */}
+                              {reviewOpenByRequest[row.requestId] && (
+                                <VakalatnamaAiReviewPanel
+                                  fieldReviews={reviewResultByRequest[row.requestId]?.field_reviews ?? []}
+                                  summary={reviewResultByRequest[row.requestId]?.summary ?? ""}
+                                  overallConfidence={reviewResultByRequest[row.requestId]?.overall_confidence ?? 0}
+                                  loading={reviewLoadingId === row.requestId}
+                                  error={reviewErrorByRequest[row.requestId] ?? null}
+                                  onNotifyClient={() => void notifyClientViaChat(row.requestId)}
+                                  notifying={notifyingId === row.requestId}
+                                  fieldsNeedingAttention={
+                                    reviewResultByRequest[row.requestId]?.fields_needing_attention ?? []
+                                  }
+                                />
+                              )}
                             </div>
                           </div>
 
