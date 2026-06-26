@@ -51,11 +51,14 @@ const VEDANT_DATA_KEYS = [
 
 function mergeExtractedFromApi(
   prev: Record<string, string>,
-  raw: Record<string, unknown> | undefined
+  raw: Record<string, unknown> | undefined,
+  locked: Set<string> = new Set()
 ): Record<string, string> {
   if (!raw) return prev
   const next = { ...prev }
   for (const [k, v] of Object.entries(raw)) {
+    // Never let NER extraction overwrite fields locked from lawyer registration
+    if (locked.has(k)) continue
     if (v === null || v === undefined) next[k] = ""
     else if (typeof v === "object") next[k] = JSON.stringify(v)
     else next[k] = String(v)
@@ -110,6 +113,9 @@ type ClientAcceptedSummary = {
   requestId: number
   lawyerId: number
   lawyerFullName: string
+  lawyerEnrollmentNo: string | null
+  lawyerMobile: string | null
+  lawyerBarCouncil: string | null
   initialMessage: string | null
   requestCreatedAt: string
 }
@@ -164,6 +170,8 @@ export default function ClientDashboard() {
   const [extractedData, setExtractedData] = useState<Record<string, string>>({})
   const extractedRef = useRef<Record<string, string>>({})
   const [confidenceScores, setConfidenceScores] = useState<Record<string, number>>({})
+  /** Advocate fields pre-filled from lawyer registration — never editable by client. */
+  const [lockedFields, setLockedFields] = useState<Set<string>>(new Set())
   const [vedantLoading, setVedantLoading] = useState(false)
   const [vedantError, setVedantError] = useState<string | null>(null)
   const [summaryOpen, setSummaryOpen] = useState(true)
@@ -370,7 +378,26 @@ export default function ClientDashboard() {
 
   useEffect(() => {
     if (selectedRequestId != null) {
-      setExtractedData({})
+      // Pre-fill advocate fields from lawyer registration data — locked so client can't edit
+      const accepted = acceptedForClient.find((a) => a.requestId === selectedRequestId)
+      const lawyerFields: Record<string, string> = {}
+      const locked = new Set<string>()
+      if (accepted) {
+        if (accepted.lawyerFullName) {
+          lawyerFields["advocate_name"] = accepted.lawyerFullName
+          locked.add("advocate_name")
+        }
+        if (accepted.lawyerEnrollmentNo) {
+          lawyerFields["advocate_registration_number"] = accepted.lawyerEnrollmentNo
+          locked.add("advocate_registration_number")
+        }
+        if (accepted.lawyerMobile) {
+          lawyerFields["advocate_contact"] = accepted.lawyerMobile
+          locked.add("advocate_contact")
+        }
+      }
+      setLockedFields(locked)
+      setExtractedData(lawyerFields)
       setConfidenceScores({})
       setVedantError(null)
       setVakApprovedAt(null)
@@ -378,11 +405,12 @@ export default function ClientDashboard() {
       void loadVakalatnamaStatus(selectedRequestId)
     } else {
       setChatMessages([])
+      setLockedFields(new Set())
       setExtractedData({})
       setConfidenceScores({})
       setVakApprovedAt(null)
     }
-  }, [selectedRequestId, loadChat, loadVakalatnamaStatus])
+  }, [selectedRequestId, loadChat, loadVakalatnamaStatus, acceptedForClient])
 
   useEffect(() => {
     if (acceptedForClient.length === 0) {
@@ -501,7 +529,7 @@ export default function ClientDashboard() {
             throw new Error(json.message ?? text.slice(0, 200))
           }
           if (json.extracted_data) {
-            setExtractedData((prev) => mergeExtractedFromApi(prev, json.extracted_data))
+            setExtractedData((prev) => mergeExtractedFromApi(prev, json.extracted_data, lockedFields))
           }
           if (json.confidence_scores) {
             setConfidenceScores(confidenceScoresFromApi(json.confidence_scores))
@@ -542,7 +570,7 @@ export default function ClientDashboard() {
             throw new Error(json.message ?? text.slice(0, 200))
           }
           if (json.extracted_data) {
-            setExtractedData((prev) => mergeExtractedFromApi(prev, json.extracted_data))
+            setExtractedData((prev) => mergeExtractedFromApi(prev, json.extracted_data, lockedFields))
           }
           if (json.confidence_scores) {
             setConfidenceScores((prev) => ({
@@ -557,7 +585,7 @@ export default function ClientDashboard() {
         setVedantLoading(false)
       }
     },
-    [vakApprovedAt]
+    [vakApprovedAt, lockedFields]
   )
 
   const approveForLawyer = async () => {
@@ -926,7 +954,10 @@ export default function ClientDashboard() {
                           <CaseChatDataSummary
                             data={extractedData}
                             confidenceScores={confidenceScores}
+                            lockedFields={lockedFields}
                             onFieldChange={(key, value) => {
+                              // Locked fields from lawyer profile cannot be changed by the client
+                              if (lockedFields.has(key)) return
                               setExtractedData((prev) => ({
                                 ...prev,
                                 [key]: value,

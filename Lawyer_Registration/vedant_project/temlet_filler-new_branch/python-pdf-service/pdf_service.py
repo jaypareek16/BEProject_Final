@@ -122,6 +122,7 @@ def _build_text_map(data: Dict[str, Any]) -> Dict[str, str]:
         "client_name": _clean(data.get("client_name")),
         "client_address": _clean(data.get("client_address")),
         "client_role": _clean(data.get("client_role")) or _derive_client_role(data),
+        "advocate_name": _clean(data.get("advocate_name")),
         "day": _clean(data.get("day")) or _default_signing_day(),
         "month_year": _clean(data.get("month_year")) or _default_month_year(),
     }
@@ -167,6 +168,8 @@ def _field_value_for_template(field: Dict[str, Any], text_map: Dict[str, str]) -
         return text_map["client_address"]
     if label == "client role":
         return text_map["client_role"]
+    if label == "advocate name":
+        return text_map["advocate_name"]
     if label == "day":
         return text_map["day"]
     if label == "month year":
@@ -187,6 +190,8 @@ def _field_value_for_template(field: Dict[str, Any], text_map: Dict[str, str]) -
         return text_map["client_address"]
     if "role" in description or "designation" in description:
         return text_map["client_role"]
+    if "advocate name" in description or "do hereby appoint" in description:
+        return text_map["advocate_name"]
     if "day" in description:
         return text_map["day"]
     if "month" in description or "year" in description:

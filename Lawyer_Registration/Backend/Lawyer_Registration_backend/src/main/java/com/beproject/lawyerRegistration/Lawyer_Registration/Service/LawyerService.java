@@ -381,14 +381,18 @@ public class LawyerService implements LawyerServiceImpl {
                 .stream()
                 .map(
                         e -> {
-                            String lawyerName =
-                                    repo.findById(e.getLawyerId())
-                                            .map(Lawyer::getFullName)
-                                            .orElse("Advocate");
+                            Lawyer lawyer = repo.findById(e.getLawyerId()).orElse(null);
+                            String lawyerName = lawyer != null ? lawyer.getFullName() : "Advocate";
+                            String enrollmentNo = lawyer != null ? lawyer.getEnrollmentNo() : null;
+                            String mobile = lawyer != null ? lawyer.getMobile() : null;
+                            String barCouncil = lawyer != null ? lawyer.getBarCouncil() : null;
                             return new ClientAcceptedRequestSummary(
                                     e.getId(),
                                     e.getLawyerId(),
                                     lawyerName,
+                                    enrollmentNo,
+                                    mobile,
+                                    barCouncil,
                                     e.getMessage(),
                                     e.getCreatedAt());
                         })

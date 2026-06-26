@@ -16,27 +16,12 @@ public class VakalatnamaExtractionViewDto {
         return d;
     }
 
-    public boolean isApproved() {
-        return approved;
-    }
+    public boolean isApproved() { return approved; }
+    public void setApproved(boolean approved) { this.approved = approved; }
 
-    public void setApproved(boolean approved) {
-        this.approved = approved;
-    }
+    public Map<String, Object> getExtractedData() { return extractedData; }
+    public void setExtractedData(Map<String, Object> extractedData) { this.extractedData = extractedData; }
 
-    public Map<String, Object> getExtractedData() {
-        return extractedData;
-    }
-
-    public void setExtractedData(Map<String, Object> extractedData) {
-        this.extractedData = extractedData;
-    }
-
-    public Instant getClientApprovedAt() {
-        return clientApprovedAt;
-    }
-
-    public void setClientApprovedAt(Instant clientApprovedAt) {
-        this.clientApprovedAt = clientApprovedAt;
-    }
+    public Instant getClientApprovedAt() { return clientApprovedAt; }
+    public void setClientApprovedAt(Instant clientApprovedAt) { this.clientApprovedAt = clientApprovedAt; }
 }

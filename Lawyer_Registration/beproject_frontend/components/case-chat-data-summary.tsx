@@ -66,6 +66,8 @@ type Props = {
   data: Record<string, string>
   /** Per-field extraction confidence (0–1) from Vedant NER. */
   confidenceScores?: Record<string, number>
+  /** Fields pre-filled from lawyer registration — rendered read-only with a lock badge. */
+  lockedFields?: Set<string>
   /** Called when the user edits a value (NER corrections before approve). */
   onFieldChange: (fieldKey: string, value: string) => void
   isOpen: boolean
@@ -84,6 +86,7 @@ const LONG_TEXT_FIELDS = new Set([
 export function CaseChatDataSummary({
   data,
   confidenceScores = {},
+  lockedFields = new Set(),
   onFieldChange,
   isOpen,
   onToggle,
@@ -142,6 +145,8 @@ export function CaseChatDataSummary({
           <p className="text-[11px] text-muted-foreground leading-snug">
             Values come from AI extraction — edit any field if something looks wrong, then
             approve. Confidence % reflects how well each value matches your chat text.
+            Fields marked <span className="font-medium text-foreground">🔒</span> are filled
+            from your lawyer&apos;s registration and cannot be changed.
           </p>
 
           <div className="space-y-3 max-h-[min(420px,50vh)] overflow-y-auto pr-1">
@@ -149,12 +154,15 @@ export function CaseChatDataSummary({
               const { hasValue, isRequired } = getFieldStatus(key)
               const value = data[key] ?? ""
               const confidence = confidenceScores[key]
-              const locked = !!approvedAt
+              const isLocked = lockedFields.has(key)
+              const locked = !!approvedAt || isLocked
               const commonClass =
                 "w-full text-xs rounded-md border bg-background px-2 py-1.5 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/25 disabled:opacity-70 disabled:cursor-not-allowed " +
-                (hasValue
-                  ? "border-border"
-                  : "border-amber-500/30 bg-amber-500/[0.03]")
+                (isLocked
+                  ? "border-primary/30 bg-primary/[0.03]"
+                  : hasValue
+                    ? "border-border"
+                    : "border-amber-500/30 bg-amber-500/[0.03]")
 
               return (
                 <div key={key}>
@@ -165,7 +173,12 @@ export function CaseChatDataSummary({
                     >
                       {FIELD_LABELS[key] ?? key}
                     </label>
-                    {isRequired && (
+                    {isLocked && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary font-medium">
+                        🔒 From lawyer profile
+                      </span>
+                    )}
+                    {!isLocked && isRequired && (
                       <span
                         className={`text-[10px] px-1.5 py-0.5 rounded ${
                           hasValue
@@ -176,7 +189,7 @@ export function CaseChatDataSummary({
                         {hasValue ? "✓" : "Required"}
                       </span>
                     )}
-                    {hasValue && confidence != null && (
+                    {hasValue && confidence != null && !isLocked && (
                       <span
                         className={`text-[10px] px-1.5 py-0.5 rounded font-medium tabular-nums ${confidenceBadgeClass(confidence)}`}
                         title="Extraction confidence"

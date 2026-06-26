@@ -160,6 +160,27 @@
       }
     },
     {
+      "page_number": 1,
+      "description": "Advocate name (the above named ___ do hereby appoint)",
+      "field_label": "Advocate Name",
+      "label_bounding_box": [
+        107.3,
+        348.7,
+        191.8,
+        360.7
+      ],
+      "entry_bounding_box": [
+        107.3,
+        362.4,
+        515.3,
+        374.4
+      ],
+      "entry_text": {
+        "text": "",
+        "font_size": 11
+      }
+    },
+    {
       "page_number": 2,
       "description": "Day of signing",
       "field_label": "Day",

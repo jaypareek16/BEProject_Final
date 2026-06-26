@@ -115,6 +115,17 @@ REQUIRED_FIELDS = [
     "case_year",
 ]
 
+# Fields not required to submit but important enough to ask about
+# if slots remain after all required fields are covered.
+IMPORTANT_OPTIONAL_FIELDS = [
+    "client_address",
+    "agreed_fee",
+    "advocate_contact",
+    "opponent_address",
+    "case_type",
+    "case_description",
+]
+
 
 FIELD_QUESTIONS = {
     "client_name": "What is your full name?",
@@ -195,6 +206,12 @@ def _normalize_extraction_response(data: Dict[str, Any]) -> Dict[str, Any]:
         if not normalized_data.get(field) or str(normalized_data.get(field)).strip() == ""
     ]
 
+    missing_optional_fields = [
+        field
+        for field in IMPORTANT_OPTIONAL_FIELDS
+        if not normalized_data.get(field) or str(normalized_data.get(field)).strip() == ""
+    ]
+
     raw_scores = data.get("confidence_scores") or []
     confidence_scores = []
     if isinstance(raw_scores, list):
@@ -219,8 +236,10 @@ def _normalize_extraction_response(data: Dict[str, Any]) -> Dict[str, Any]:
     else:
         clarifying_questions = []
 
-    if not clarifying_questions and missing_fields:
-        clarifying_questions = _generate_questions_for_missing_fields(missing_fields)
+    if not clarifying_questions and (missing_fields or missing_optional_fields):
+        clarifying_questions = _generate_questions_for_missing_fields(
+            missing_fields, missing_optional_fields
+        )
 
     return {
         "extracted_data": normalized_data,
@@ -374,25 +393,47 @@ def _build_source_text(
     return "\n\n".join(parts)
 
 
-def _value_in_source(value: str, source_text: str) -> tuple[bool, bool]:
-    """Return (verbatim_match, partial_match) against source text."""
+def _value_in_source(value: str, source_text: str) -> tuple[bool, bool, float]:
+    """Return (verbatim_match, partial_match, match_quality) against source text.
+
+    match_quality is 0.0–1.0 reflecting how completely the value is present:
+    - 1.0  : full string found verbatim (case-insensitive)
+    - 0.75–0.99 : all words found (proportion of matched chars relative to value length)
+    - 0.3–0.74  : some words found
+    - 0.0  : nothing found
+    """
     val = value.strip()
     if not val:
-        return False, False
+        return False, False, 0.0
 
     text_lower = source_text.lower()
     val_lower = val.lower()
-    if val_lower in text_lower:
-        return True, False
 
-    parts = [p for p in re.split(r"\s+", val_lower) if len(p) > 2]
-    if not parts:
-        return False, False
-    if all(part in text_lower for part in parts):
-        return False, True
-    if any(part in text_lower for part in parts):
-        return False, True
-    return False, False
+    # Full verbatim match
+    if val_lower in text_lower:
+        # Quality based on how long the matched value is relative to surrounding text.
+        # Longer, more specific values earn slightly higher quality.
+        specificity = min(1.0, len(val) / 30)  # saturates at 30 chars
+        quality = 0.85 + 0.15 * specificity
+        return True, False, round(quality, 4)
+
+    # Word-level partial match
+    words = [p for p in re.split(r"\s+", val_lower) if len(p) > 2]
+    if not words:
+        return False, False, 0.0
+
+    matched = [w for w in words if w in text_lower]
+    ratio = len(matched) / len(words)
+
+    if ratio == 1.0:
+        # All words present but not as a contiguous phrase
+        quality = 0.70 + 0.15 * min(1.0, len(val) / 25)
+        return False, True, round(quality, 4)
+    elif ratio > 0:
+        quality = 0.30 + 0.40 * ratio
+        return False, True, round(quality, 4)
+
+    return False, False, 0.0
 
 
 def _compute_confidence_scores(
@@ -415,15 +456,20 @@ def _compute_confidence_scores(
             continue
 
         val = str(value).strip()
-        verbatim, partial = _value_in_source(val, source_text)
+        verbatim, partial, match_quality = _value_in_source(val, source_text)
         llm_conf = llm_by_field.get(field, 0.5)
 
         if verbatim:
-            confidence = 0.95
+            # Blend text match quality (80%) with LLM score (20%)
+            # This gives natural variation: a short verbatim match ~0.87,
+            # a long specific one ~0.97, modulated by LLM certainty.
+            confidence = 0.8 * match_quality + 0.2 * llm_conf
         elif partial:
-            confidence = max(0.65, min(0.85, llm_conf))
+            # Blend evenly — partial match quality and LLM both matter
+            confidence = 0.6 * match_quality + 0.4 * llm_conf
         else:
-            confidence = min(0.55, llm_conf)
+            # Not found in source — trust LLM score but penalise heavily
+            confidence = 0.3 * llm_conf
 
         scores.append(
             {
@@ -447,9 +493,15 @@ def _finalize_extraction_response(
     return enhanced
 
 
-def _generate_questions_for_missing_fields(missing_fields: List[str]) -> List[str]:
+def _generate_questions_for_missing_fields(
+    missing_required: List[str],
+    missing_optional: List[str] | None = None,
+) -> List[str]:
     questions: List[str] = []
-    priority_order = [
+    MAX_QUESTIONS = 3
+
+    # Tier 1 — required fields, in priority order
+    required_priority = [
         "client_name",
         "advocate_name",
         "court_name",
@@ -457,13 +509,15 @@ def _generate_questions_for_missing_fields(missing_fields: List[str]) -> List[st
         "opponent_name",
         "case_year",
     ]
-
-    for field in priority_order:
-        if field in missing_fields and len(questions) < 3:
+    for field in required_priority:
+        if field in missing_required and len(questions) < MAX_QUESTIONS:
             questions.append(FIELD_QUESTIONS.get(field, f"What is the {field.replace('_', ' ')}?"))
 
-    for field in missing_fields:
-        if field not in priority_order and len(questions) < 3 and field in FIELD_QUESTIONS:
+    # Tier 2 — important optional fields, fill remaining slots
+    for field in (missing_optional or []):
+        if len(questions) >= MAX_QUESTIONS:
+            break
+        if field in FIELD_QUESTIONS:
             questions.append(FIELD_QUESTIONS[field])
 
     return questions or ["Please provide the missing information."]

@@ -1608,7 +1608,7 @@ export default function LawyerDashboard() {
                       initial={{ opacity: 0, x: -12 }}
                       animate={{ opacity: 1, x: 0 }}
                       transition={{ delay: index * 0.04 }}
-                      className="border border-border rounded-lg overflow-hidden bg-green-500/5 border-green-500/20"
+                      className="border border-border rounded-lg bg-green-500/5 border-green-500/20"
                     >
                       <div className="px-4 py-2 bg-muted/50 border-b border-border flex flex-wrap items-center gap-2">
                         <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200">
@@ -1622,7 +1622,7 @@ export default function LawyerDashboard() {
                       </div>
 
                       <div className="p-4 space-y-4">
-                        <div className="grid grid-cols-1 xl:grid-cols-[1fr_minmax(280px,380px)] gap-4 items-stretch">
+                        <div className="grid grid-cols-1 xl:grid-cols-[1fr_minmax(280px,380px)] gap-4 items-start">
                           <div className="rounded-lg border border-border bg-background/80 p-4">
                             <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground mb-3">
                               Acceptance record (case_acceptance)
@@ -1762,7 +1762,7 @@ export default function LawyerDashboard() {
                             </div>
                           </div>
 
-                          <div className="rounded-lg border border-border bg-card flex flex-col min-h-[300px] max-h-[min(520px,56vh)] overflow-hidden shadow-sm">
+                          <div className="rounded-lg border border-border bg-card flex flex-col min-h-[300px] max-h-[min(520px,56vh)] overflow-hidden shadow-sm xl:sticky xl:top-4">
                             <div className="px-3 py-2.5 border-b border-border bg-muted/40 shrink-0">
                               <p className="text-xs font-semibold text-foreground flex items-center gap-2">
                                 <MessageSquare className="w-4 h-4 text-primary" />
