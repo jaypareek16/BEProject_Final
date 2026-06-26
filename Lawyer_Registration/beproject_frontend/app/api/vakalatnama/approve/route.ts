@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server"
+import { rateLimitResponse } from "@/lib/rate-limit"
 
 const BACKEND =
   process.env.BACKEND_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8081"
 
 export async function POST(request: NextRequest) {
+  const limited = rateLimitResponse(request, "write")
+  if (limited) return limited
+
   let body: { requestId?: number; clientEmail?: string; extractedData?: Record<string, unknown> }
   try {
     body = await request.json()

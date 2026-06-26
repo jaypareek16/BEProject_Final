@@ -42,6 +42,9 @@ public class CaseInfo {
 
     private LocalDate nextHearingDate;
 
+    @Column(length = 32)
+    private String nextHearingTime;
+
     @Column(length = 4000)
     private String description;
 
@@ -123,6 +126,14 @@ public class CaseInfo {
 
     public void setNextHearingDate(LocalDate nextHearingDate) {
         this.nextHearingDate = nextHearingDate;
+    }
+
+    public String getNextHearingTime() {
+        return nextHearingTime;
+    }
+
+    public void setNextHearingTime(String nextHearingTime) {
+        this.nextHearingTime = nextHearingTime;
     }
 
     public String getDescription() {

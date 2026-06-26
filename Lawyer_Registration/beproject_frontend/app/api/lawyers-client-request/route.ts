@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server"
+import { rateLimitResponse } from "@/lib/rate-limit"
 
 const BACKEND =
   process.env.BACKEND_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8081"
 
 /** Proxies client → lawyer case requests to Spring (avoids browser CORS). */
 export async function POST(request: Request) {
+  const limited = rateLimitResponse(request, "write")
+  if (limited) return limited
+
   let body: unknown
   try {
     body = await request.json()

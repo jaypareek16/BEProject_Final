@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Loader2,
   LogOut,
+  Lock,
   MapPin,
   MessageCircle,
   Scale,
@@ -809,6 +810,10 @@ export default function ClientDashboard() {
                               <span className="font-mono text-foreground">
                                 #{selectedRequestId}
                               </span>
+                            </p>
+                            <p className="text-[10px] text-muted-foreground mt-1 flex items-center gap-1">
+                              <Lock className="w-3 h-3 shrink-0" />
+                              Messages are encrypted in the database (AES-256) and sent over HTTPS.
                             </p>
                           </div>
                           <div className="flex-1 overflow-y-auto p-4 space-y-4 min-h-[240px] max-h-[min(480px,55vh)]">

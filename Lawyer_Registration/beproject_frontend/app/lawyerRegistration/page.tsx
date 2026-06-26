@@ -6,6 +6,15 @@ import { motion } from "framer-motion";
 import { useRouter } from "next/navigation"
 import { useState } from "react";
 import { ChevronRight, CheckCircle2 } from "lucide-react";
+import {
+  digitsOnly,
+  normalizePan,
+  validateLawyerStep1,
+  validateLawyerStep2,
+  validateLawyerStep3,
+  validateLawyerStep4,
+  validateLawyerStep5,
+} from "@/lib/auth-validation";
 
 interface LawyerFormData {
   fullName?: string;
@@ -62,55 +71,78 @@ export default function LawyerRegistration() {
   const [form, setForm] = useState<LawyerFormData>({});
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitted] = useState(false);
+  const [stepError, setStepError] = useState<string | null>(null);
+
+  const stepValidators = [
+    validateLawyerStep1,
+    validateLawyerStep2,
+    validateLawyerStep3,
+    validateLawyerStep4,
+    validateLawyerStep5,
+  ] as const;
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
   ) => {
+    setStepError(null);
     setForm({ ...form, [e.target.name]: e.target.value });
   };
 
+  const validateCurrentStep = (): string | null => {
+    const validator = stepValidators[currentStep - 1];
+    return validator(form as Record<string, string>);
+  };
+
   const handleNext = () => {
+    const error = validateCurrentStep();
+    if (error) {
+      setStepError(error);
+      return;
+    }
+    setStepError(null);
     if (currentStep < 5) {
       setCurrentStep(currentStep + 1);
     }
   };
 
   const handleBack = () => {
+    setStepError(null);
     if (currentStep > 1) {
       setCurrentStep(currentStep - 1);
     }
   };
 
   const handleSubmit = async () => {
-    if (!form.password || String(form.password).length < 6) {
-      alert("Please set a password of at least 6 characters (used to sign in).");
-      return;
+    for (let i = 0; i < stepValidators.length; i++) {
+      const error = stepValidators[i](form as Record<string, string>);
+      if (error) {
+        setStepError(error);
+        setCurrentStep(i + 1);
+        return;
+      }
     }
-    if (form.password !== form.confirmPassword) {
-      alert("Passwords do not match.");
-      return;
-    }
+    setStepError(null);
 
     const lawyerData = {
-      fullName: form.fullName || "",
+      fullName: form.fullName?.trim() ?? "",
       dob: form.dob || undefined,
-      email: form.email || "",
-      mobile: form.mobile || "",
-      gender: form.gender || "",
-      password: form.password || "",
-      lawyerType: form.lawyerType || "OTHER",
-      aadhaar: form.aadhaar || "",
-      pan: form.pan || "",
-      enrollmentNo: form.enrollmentNo || "",
+      email: form.email?.trim().toLowerCase() ?? "",
+      mobile: digitsOnly(form.mobile ?? ""),
+      gender: form.gender ?? "",
+      password: form.password ?? "",
+      lawyerType: form.lawyerType ?? "",
+      aadhaar: digitsOnly(form.aadhaar ?? ""),
+      pan: normalizePan(form.pan ?? ""),
+      enrollmentNo: form.enrollmentNo?.trim() ?? "",
       enrollmentDate: form.enrollmentDate || undefined,
-      barCouncil: form.barCouncil || "",
-      barAssociationName: form.barAssociationName || "",
-      district: form.district || "",
-      taluka: form.taluka || "",
-      membershipDuration: form.membershipDuration || "",
-      nominatedOrElected: form.nominatedOrElected || "",
-      proposerBarCouncilId: form.proposerBarCouncilId || "",
-      seconderBarCouncilId: form.seconderBarCouncilId || "",
+      barCouncil: form.barCouncil?.trim() ?? "",
+      barAssociationName: form.barAssociationName?.trim() ?? "",
+      district: form.district?.trim() ?? "",
+      taluka: form.taluka?.trim() ?? "",
+      membershipDuration: form.membershipDuration?.trim() ?? "",
+      nominatedOrElected: form.nominatedOrElected ?? "",
+      proposerBarCouncilId: form.proposerBarCouncilId?.trim() ?? "",
+      seconderBarCouncilId: form.seconderBarCouncilId?.trim() ?? "",
     };
 
     console.log("Lawyer Data Object:", lawyerData);
@@ -137,8 +169,26 @@ export default function LawyerRegistration() {
         throw new Error(detail || `Server error (${response.status})`);
       }
 
-      const result = raw ? JSON.parse(raw) : null;
+      const result = raw
+        ? (JSON.parse(raw) as {
+            lawyer_id?: number;
+            email?: string;
+            fullName?: string;
+          })
+        : null;
       console.log("Registration successful:", result);
+
+      if (result?.lawyer_id != null) {
+        sessionStorage.setItem(
+          "lawyerAuth",
+          JSON.stringify({
+            lawyer_id: result.lawyer_id,
+            email: result.email ?? "",
+            fullName: result.fullName ?? "",
+            role: "lawyer",
+          })
+        );
+      }
 
       alert("Registration completed successfully!");
       router.push("/lawyerSuccessfulRegistration");
@@ -417,6 +467,11 @@ export default function LawyerRegistration() {
             )}
 
             {/* Action Buttons */}
+            {stepError && (
+              <p className="text-sm text-destructive rounded-lg bg-destructive/10 px-3 py-2 mt-6">
+                {stepError}
+              </p>
+            )}
             <div className="flex gap-3 mt-8">
               {currentStep > 1 && (
                 <button

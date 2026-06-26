@@ -23,6 +23,7 @@ public class LawyerAcceptedCaseDto {
     private String courtName;
     private LocalDate filingDate;
     private LocalDate nextHearingDate;
+    private String nextHearingTime;
     private String description;
     private String caseStatus;
     /** From {@code case_info.created_at} */
@@ -53,6 +54,7 @@ public class LawyerAcceptedCaseDto {
             this.courtName = info.getCourtName();
             this.filingDate = info.getFilingDate();
             this.nextHearingDate = info.getNextHearingDate();
+            this.nextHearingTime = info.getNextHearingTime();
             this.description = info.getDescription();
             this.caseStatus = info.getCaseStatus();
             this.caseInfoCreatedAt = info.getCreatedAt();
@@ -170,6 +172,14 @@ public class LawyerAcceptedCaseDto {
 
     public void setNextHearingDate(LocalDate nextHearingDate) {
         this.nextHearingDate = nextHearingDate;
+    }
+
+    public String getNextHearingTime() {
+        return nextHearingTime;
+    }
+
+    public void setNextHearingTime(String nextHearingTime) {
+        this.nextHearingTime = nextHearingTime;
     }
 
     public String getDescription() {

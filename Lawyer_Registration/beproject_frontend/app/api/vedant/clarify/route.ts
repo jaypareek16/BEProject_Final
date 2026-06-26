@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getVedantServiceUrl } from "@/lib/vedant-service-url"
+import { rateLimitResponse } from "@/lib/rate-limit"
 
 /** Proxies to Vedant POST /api/clarify — same contract as vedant_project/temlet_filler/backend/src/index.ts */
 export async function POST(request: NextRequest) {
+  const limited = rateLimitResponse(request, "ai")
+  if (limited) return limited
+
   let body: unknown
   try {
     body = await request.json()

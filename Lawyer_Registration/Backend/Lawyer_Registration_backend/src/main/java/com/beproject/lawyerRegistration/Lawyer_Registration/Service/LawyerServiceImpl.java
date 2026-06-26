@@ -15,6 +15,7 @@ import com.beproject.lawyerRegistration.Lawyer_Registration.Model.LawyerSummary;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.LawyerType;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.LoginRequest;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.RequestStatus;
+import com.beproject.lawyerRegistration.Lawyer_Registration.Model.UpdateHearingDto;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.VakalatnamaExtractionViewDto;
 
 import java.util.List;
@@ -40,6 +41,8 @@ public interface LawyerServiceImpl {
     LawyerDashboardStats getLawyerDashboardStats(Integer lawyerId);
 
     List<LawyerAcceptedCaseDto> getAcceptedCasesForLawyer(Integer lawyerId);
+
+    LawyerAcceptedCaseDto updateClientHearing(Long acceptanceId, UpdateHearingDto dto);
 
     List<ClientAcceptedRequestSummary> getAcceptedRequestsForClient(String clientEmail);
 

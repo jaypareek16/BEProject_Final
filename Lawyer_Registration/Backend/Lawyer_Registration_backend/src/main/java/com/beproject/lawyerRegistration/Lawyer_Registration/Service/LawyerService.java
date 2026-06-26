@@ -19,6 +19,7 @@ import com.beproject.lawyerRegistration.Lawyer_Registration.Model.LawyerSummary;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.LawyerType;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.LoginRequest;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.RequestStatus;
+import com.beproject.lawyerRegistration.Lawyer_Registration.Model.UpdateHearingDto;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.VakalatnamaExtractionEntity;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.VakalatnamaExtractionStatus;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.VakalatnamaExtractionViewDto;
@@ -30,10 +31,15 @@ import com.beproject.lawyerRegistration.Lawyer_Registration.Repository.Vakalatna
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
+import com.beproject.lawyerRegistration.Lawyer_Registration.util.AuthValidationUtil;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -49,6 +55,7 @@ public class LawyerService implements LawyerServiceImpl {
     private final CaseAcceptanceRepo caseAcceptanceRepo;
     private final CaseChatMessageRepo caseChatMessageRepo;
     private final VakalatnamaExtractionRepo vakalatnamaExtractionRepo;
+    private final ChatEncryptionService chatEncryptionService;
     /** Spring Boot 4 / Jackson 3 — use JsonMapper, not com.fasterxml.jackson.databind.ObjectMapper. */
     private final JsonMapper jsonMapper;
 
@@ -58,37 +65,56 @@ public class LawyerService implements LawyerServiceImpl {
             CaseAcceptanceRepo caseAcceptanceRepo,
             CaseChatMessageRepo caseChatMessageRepo,
             VakalatnamaExtractionRepo vakalatnamaExtractionRepo,
+            ChatEncryptionService chatEncryptionService,
             JsonMapper jsonMapper) {
         this.repo = repo;
         this.lawyerRequestRepo = lawyerRequestRepo;
         this.caseAcceptanceRepo = caseAcceptanceRepo;
         this.caseChatMessageRepo = caseChatMessageRepo;
         this.vakalatnamaExtractionRepo = vakalatnamaExtractionRepo;
+        this.chatEncryptionService = chatEncryptionService;
         this.jsonMapper = jsonMapper;
     }
 
     @Override
     public Lawyer registerLawyer(Lawyer lawyer) {
+        AuthValidationUtil.validateLawyerRegistration(lawyer);
+
+        String email = AuthValidationUtil.normalizeEmail(lawyer.getEmail());
+        if (repo.findByEmailIgnoreCase(email) != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with this email already exists");
+        }
+
+        lawyer.setEmail(email);
+        lawyer.setFullName(AuthValidationUtil.normalize(lawyer.getFullName()));
+        lawyer.setMobile(AuthValidationUtil.digitsOnly(lawyer.getMobile()));
+        lawyer.setGender(AuthValidationUtil.normalize(lawyer.getGender()));
+        lawyer.setAadhaar(AuthValidationUtil.digitsOnly(lawyer.getAadhaar()));
+        lawyer.setPan(AuthValidationUtil.normalizePan(lawyer.getPan()));
+        lawyer.setEnrollmentNo(AuthValidationUtil.normalize(lawyer.getEnrollmentNo()));
+        lawyer.setBarCouncil(AuthValidationUtil.normalize(lawyer.getBarCouncil()));
+        lawyer.setBarAssociationName(AuthValidationUtil.normalize(lawyer.getBarAssociationName()));
+        lawyer.setDistrict(AuthValidationUtil.normalize(lawyer.getDistrict()));
+        lawyer.setTaluka(AuthValidationUtil.normalize(lawyer.getTaluka()));
+        lawyer.setMembershipDuration(AuthValidationUtil.normalize(lawyer.getMembershipDuration()));
+        lawyer.setNominatedOrElected(AuthValidationUtil.normalize(lawyer.getNominatedOrElected()));
+        lawyer.setProposerBarCouncilId(AuthValidationUtil.normalize(lawyer.getProposerBarCouncilId()));
+        lawyer.setSeconderBarCouncilId(AuthValidationUtil.normalize(lawyer.getSeconderBarCouncilId()));
+
         return repo.save(lawyer);
     }
 
     @Override
     public Lawyer getLawyer(LoginRequest loginRequest) {
-        String email = loginRequest.getEmail();
-        String password = loginRequest.getPassword();
-
-        Lawyer lawyer = repo.findByEmail(email);
-        if (lawyer == null) {
-            return null;
+        AuthValidationUtil.validateLogin(loginRequest);
+        String email = AuthValidationUtil.normalizeEmail(loginRequest.getEmail());
+        Lawyer lawyer = repo.findByEmailIgnoreCase(email);
+        if (lawyer == null
+                || lawyer.getPassword() == null
+                || !lawyer.getPassword().equals(loginRequest.getPassword())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password");
         }
-
-        // NOTE: this assumes passwords are stored in plain text.
-        // If you later hash passwords, replace this with proper hash comparison.
-        if (password != null && password.equals(lawyer.getPassword())) {
-            return lawyer;
-        }
-
-        return null;
+        return lawyer;
     }
 
     @Override
@@ -263,6 +289,57 @@ public class LawyerService implements LawyerServiceImpl {
     }
 
     @Override
+    @Transactional
+    public LawyerAcceptedCaseDto updateClientHearing(Long acceptanceId, UpdateHearingDto dto) {
+        if (acceptanceId == null) {
+            throw new IllegalArgumentException("acceptanceId is required");
+        }
+        if (dto == null || dto.getLawyerId() == null) {
+            throw new IllegalArgumentException("lawyerId is required");
+        }
+
+        CaseAcceptance acceptance = caseAcceptanceRepo.findById(acceptanceId)
+                .orElseThrow(() -> new IllegalArgumentException("Accepted case not found"));
+        if (!acceptance.getLawyerId().equals(dto.getLawyerId())) {
+            throw new IllegalArgumentException("This case does not belong to you");
+        }
+
+        CaseInfo caseInfo = acceptance.getCaseInfo();
+        if (caseInfo == null) {
+            caseInfo = new CaseInfo();
+            caseInfo.setAcceptance(acceptance);
+            acceptance.setCaseInfo(caseInfo);
+        }
+
+        String dateRaw = dto.getNextHearingDate();
+        if (dateRaw == null || dateRaw.isBlank()) {
+            caseInfo.setNextHearingDate(null);
+            caseInfo.setNextHearingTime(null);
+        } else {
+            try {
+                caseInfo.setNextHearingDate(LocalDate.parse(dateRaw.trim()));
+            } catch (DateTimeParseException e) {
+                throw new IllegalArgumentException("Invalid hearing date; use yyyy-MM-dd");
+            }
+            String timeRaw = dto.getNextHearingTime();
+            if (timeRaw == null || timeRaw.isBlank()) {
+                caseInfo.setNextHearingTime(null);
+            } else {
+                caseInfo.setNextHearingTime(timeRaw.trim());
+            }
+        }
+
+        String court = AuthValidationUtil.normalize(dto.getCourtName());
+        if (court != null) {
+            caseInfo.setCourtName(court);
+        }
+
+        CaseAcceptance saved = caseAcceptanceRepo.save(acceptance);
+        String lawyerName = repo.findById(saved.getLawyerId()).map(Lawyer::getFullName).orElse("");
+        return new LawyerAcceptedCaseDto(saved, lawyerName);
+    }
+
+    @Override
     public LawyerDashboardStats getLawyerDashboardStats(Integer lawyerId) {
         if (lawyerId == null) {
             throw new IllegalArgumentException("lawyerId is required");
@@ -323,7 +400,7 @@ public class LawyerService implements LawyerServiceImpl {
     public List<CaseChatMessageDto> getCaseChatForClient(Long requestId, String clientEmail) {
         loadAcceptedRequestForClient(requestId, clientEmail);
         return caseChatMessageRepo.findByRequestIdOrderByCreatedAtAsc(requestId).stream()
-                .map(CaseChatMessageDto::new)
+                .map(this::toChatDto)
                 .collect(Collectors.toList());
     }
 
@@ -345,8 +422,8 @@ public class LawyerService implements LawyerServiceImpl {
         CaseChatMessage m = new CaseChatMessage();
         m.setRequestId(requestId);
         m.setSenderRole(ChatSenderRole.CLIENT);
-        m.setBody(body);
-        return new CaseChatMessageDto(caseChatMessageRepo.save(m));
+        m.setBody(chatEncryptionService.encrypt(body, requestId));
+        return toChatDto(caseChatMessageRepo.save(m));
     }
 
     @Override
@@ -354,7 +431,7 @@ public class LawyerService implements LawyerServiceImpl {
     public List<CaseChatMessageDto> getCaseChatForLawyer(Long requestId, Integer lawyerId) {
         loadAcceptedRequestForLawyer(requestId, lawyerId);
         return caseChatMessageRepo.findByRequestIdOrderByCreatedAtAsc(requestId).stream()
-                .map(CaseChatMessageDto::new)
+                .map(this::toChatDto)
                 .collect(Collectors.toList());
     }
 
@@ -376,8 +453,18 @@ public class LawyerService implements LawyerServiceImpl {
         CaseChatMessage m = new CaseChatMessage();
         m.setRequestId(requestId);
         m.setSenderRole(ChatSenderRole.LAWYER);
-        m.setBody(body);
-        return new CaseChatMessageDto(caseChatMessageRepo.save(m));
+        m.setBody(chatEncryptionService.encrypt(body, requestId));
+        return toChatDto(caseChatMessageRepo.save(m));
+    }
+
+    private CaseChatMessageDto toChatDto(CaseChatMessage entity) {
+        CaseChatMessageDto dto = new CaseChatMessageDto();
+        dto.setId(entity.getId());
+        dto.setRequestId(entity.getRequestId());
+        dto.setSenderRole(entity.getSenderRole());
+        dto.setBody(chatEncryptionService.decrypt(entity.getBody(), entity.getRequestId()));
+        dto.setCreatedAt(entity.getCreatedAt());
+        return dto;
     }
 
     private LawyerRequestEntity loadAcceptedRequestForLawyer(Long requestId, Integer lawyerId) {

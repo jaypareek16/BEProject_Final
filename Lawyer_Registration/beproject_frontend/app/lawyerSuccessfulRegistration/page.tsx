@@ -21,11 +21,17 @@ import {
   Check,
   XCircle,
   LogOut,
+  Lock,
   MapPin,
   ChevronDown,
   Bot,
 } from "lucide-react";
 import { AiChatFab } from "@/components/ai-chat-fab"
+import {
+  loadLawyerDownloads,
+  recordLawyerDownload,
+  type LawyerDownloadedDocument,
+} from "@/lib/lawyer-download-history"
 import {
   VakalatnamaAiReviewPanel,
   type ReviewResult,
@@ -82,6 +88,7 @@ type AcceptedCaseRow = {
   courtName: string | null;
   filingDate: string | null;
   nextHearingDate: string | null;
+  nextHearingTime: string | null;
   description: string | null;
   caseStatus: string | null;
   caseInfoCreatedAt?: string | null;
@@ -95,6 +102,30 @@ function formatIsoDateTime(value: string | null | undefined): string {
   } catch {
     return String(value);
   }
+}
+
+function formatHearingDate(isoDate: string): string {
+  try {
+    return new Date(`${isoDate}T00:00:00`).toLocaleDateString(undefined, {
+      weekday: "short",
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+  } catch {
+    return isoDate;
+  }
+}
+
+function formatHearingTime(time: string | null | undefined): string {
+  if (!time?.trim()) return "";
+  const match = /^(\d{1,2}):(\d{2})$/.exec(time.trim());
+  if (!match) return time.trim();
+  const hours = Number(match[1]);
+  const minutes = match[2];
+  const period = hours >= 12 ? "PM" : "AM";
+  const h12 = hours % 12 || 12;
+  return `${h12}:${minutes} ${period}`;
 }
 
 /** Coerce Spring JSON so rows always render (ids may arrive as numbers). */
@@ -142,6 +173,8 @@ function normalizeAcceptedCasesJson(raw: unknown): AcceptedCaseRow[] {
       filingDate: o.filingDate == null ? null : String(o.filingDate),
       nextHearingDate:
         o.nextHearingDate == null ? null : String(o.nextHearingDate),
+      nextHearingTime:
+        o.nextHearingTime == null ? null : String(o.nextHearingTime),
       description: o.description == null ? null : String(o.description),
       caseStatus: o.caseStatus == null ? null : String(o.caseStatus),
       caseInfoCreatedAt:
@@ -186,6 +219,13 @@ export default function LawyerDashboard() {
   const [requestsLoading, setRequestsLoading] = useState(false);
   const [acceptedCases, setAcceptedCases] = useState<AcceptedCaseRow[]>([]);
   const [acceptedCasesLoading, setAcceptedCasesLoading] = useState(false);
+  const [hearingDraftByAcceptance, setHearingDraftByAcceptance] = useState<
+    Record<number, { date: string; time: string; court: string }>
+  >({});
+  const [hearingSavingId, setHearingSavingId] = useState<number | null>(null);
+  const [downloadedDocuments, setDownloadedDocuments] = useState<
+    LawyerDownloadedDocument[]
+  >([]);
   const [respondingId, setRespondingId] = useState<number | null>(null);
   const [vakalatnamaLoadingId, setVakalatnamaLoadingId] = useState<number | null>(
     null
@@ -234,23 +274,30 @@ export default function LawyerDashboard() {
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem("lawyerAuth");
-      if (raw) {
-        const a = JSON.parse(raw) as {
-          lawyer_id?: number;
-          fullName?: string;
-          email?: string;
-        };
-        if (a.lawyer_id != null) setLawyerId(a.lawyer_id);
-        setLawyerInfo((prev) => ({
-          ...prev,
-          email: (a.email ?? "").trim(),
-          name: (a.fullName ?? a.email ?? prev.name ?? "").trim(),
-        }));
+      if (!raw) {
+        /** No session → bounce to the login page so the dashboard never sits empty silently. */
+        router.replace("/?reason=lawyer-login-required");
+        return;
       }
+      const a = JSON.parse(raw) as {
+        lawyer_id?: number;
+        fullName?: string;
+        email?: string;
+      };
+      if (a.lawyer_id == null) {
+        router.replace("/?reason=lawyer-login-required");
+        return;
+      }
+      setLawyerId(a.lawyer_id);
+      setLawyerInfo((prev) => ({
+        ...prev,
+        email: (a.email ?? "").trim(),
+        name: (a.fullName ?? a.email ?? prev.name ?? "").trim(),
+      }));
     } catch {
-      /* ignore */
+      router.replace("/?reason=lawyer-login-required");
     }
-  }, []);
+  }, [router]);
 
   const fetchClientRequests = useCallback(async () => {
     if (lawyerId == null) return;
@@ -358,6 +405,14 @@ export default function LawyerDashboard() {
   useEffect(() => {
     if (lawyerId != null) fetchAcceptedCases();
   }, [lawyerId, fetchAcceptedCases]);
+
+  useEffect(() => {
+    if (lawyerId == null) {
+      setDownloadedDocuments([]);
+      return;
+    }
+    setDownloadedDocuments(loadLawyerDownloads(lawyerId));
+  }, [lawyerId]);
 
   const refreshVakalatnamaClientApprovals = useCallback(async () => {
     if (lawyerId == null || acceptedCases.length === 0) {
@@ -541,6 +596,7 @@ export default function LawyerDashboard() {
             courtName: null,
             filingDate: null,
             nextHearingDate: null,
+            nextHearingTime: null,
             description: req.message,
             caseStatus: "ACTIVE",
             caseInfoCreatedAt: new Date().toISOString(),
@@ -574,32 +630,111 @@ export default function LawyerDashboard() {
     }
   };
 
-  const upcomingHearings = [
-    {
-      date: "2026-01-25",
-      time: "10:30 AM",
-      caseId: "CASE001",
-      client: "Amit Patel",
-    },
-    {
-      date: "2026-01-28",
-      time: "02:00 PM",
-      caseId: "CASE002",
-      client: "Priya Deshmukh",
-    },
-    {
-      date: "2026-01-30",
-      time: "11:00 AM",
-      caseId: "CASE004",
-      client: "Sneha Iyer",
-    },
-  ];
+  const getHearingDraft = useCallback(
+    (row: AcceptedCaseRow) =>
+      hearingDraftByAcceptance[row.acceptanceId] ?? {
+        date: row.nextHearingDate ?? "",
+        time: row.nextHearingTime ?? "",
+        court: row.courtName ?? "",
+      },
+    [hearingDraftByAcceptance]
+  );
 
-  const recentDocuments = [
-    { name: "Petition Draft - CASE001", date: "2026-01-18", type: "PDF" },
-    { name: "Evidence List - CASE002", date: "2026-01-17", type: "DOCX" },
-    { name: "Court Order - CASE003", date: "2026-01-16", type: "PDF" },
-  ];
+  const updateHearingDraft = useCallback(
+    (
+      acceptanceId: number,
+      patch: Partial<{ date: string; time: string; court: string }>
+    ) => {
+      setHearingDraftByAcceptance((prev) => {
+        const row = acceptedCases.find((r) => r.acceptanceId === acceptanceId);
+        const base = prev[acceptanceId] ?? {
+          date: row?.nextHearingDate ?? "",
+          time: row?.nextHearingTime ?? "",
+          court: row?.courtName ?? "",
+        };
+        return { ...prev, [acceptanceId]: { ...base, ...patch } };
+      });
+    },
+    [acceptedCases]
+  );
+
+  const saveClientHearing = useCallback(
+    async (row: AcceptedCaseRow) => {
+      if (lawyerId == null || row.acceptanceId <= 0) {
+        alert("Save the case on the server first, then schedule a hearing.");
+        return;
+      }
+      const draft = getHearingDraft(row);
+      if (!draft.date.trim()) {
+        alert("Please choose a hearing date.");
+        return;
+      }
+      setHearingSavingId(row.acceptanceId);
+      try {
+        const res = await fetch("/api/lawyer-set-hearing", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            acceptanceId: row.acceptanceId,
+            lawyerId,
+            nextHearingDate: draft.date.trim(),
+            nextHearingTime: draft.time.trim(),
+            courtName: draft.court.trim(),
+          }),
+        });
+        const text = await res.text();
+        if (!res.ok) {
+          let detail = text;
+          try {
+            const j = JSON.parse(text) as { error?: string };
+            detail = j.error ?? text;
+          } catch {
+            /* plain text */
+          }
+          throw new Error(detail || `Failed (${res.status})`);
+        }
+        setHearingDraftByAcceptance((prev) => {
+          const next = { ...prev };
+          delete next[row.acceptanceId];
+          return next;
+        });
+        await fetchAcceptedCases();
+      } catch (e) {
+        alert(
+          e instanceof Error ? e.message : "Could not save hearing. Try again."
+        );
+      } finally {
+        setHearingSavingId(null);
+      }
+    },
+    [lawyerId, getHearingDraft, fetchAcceptedCases]
+  );
+
+  const upcomingHearings = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return acceptedCases
+      .filter((r) => r.nextHearingDate && r.acceptanceId > 0)
+      .map((r) => ({
+        acceptanceId: r.acceptanceId,
+        requestId: r.requestId,
+        client: r.clientName?.trim() || r.clientEmail || "Client",
+        date: r.nextHearingDate as string,
+        time: r.nextHearingTime,
+        court: r.courtName,
+        caseLabel: r.caseTitle?.trim() || `Case #${r.requestId}`,
+      }))
+      .filter((h) => {
+        const d = new Date(`${h.date}T00:00:00`);
+        return !Number.isNaN(d.getTime()) && d >= today;
+      })
+      .sort((a, b) => {
+        const cmp = a.date.localeCompare(b.date);
+        if (cmp !== 0) return cmp;
+        return (a.time ?? "").localeCompare(b.time ?? "");
+      })
+      .slice(0, 12);
+  }, [acceptedCases]);
 
   /** Full name from DB via dashboard-stats; session/email only until that loads or on failure. */
   const lawyerWelcomeName = useMemo(() => {
@@ -715,6 +850,22 @@ export default function LawyerDashboard() {
           a.click();
           a.remove();
           URL.revokeObjectURL(url);
+          const fileName = `vakalatnama-request-${requestId}.pdf`;
+          const clientRow = acceptedCases.find((r) => r.requestId === requestId);
+          const clientName =
+            clientRow?.clientName?.trim() ||
+            clientRow?.clientEmail ||
+            `Client #${requestId}`;
+          if (lawyerId != null) {
+            setDownloadedDocuments(
+              recordLawyerDownload(lawyerId, {
+                requestId,
+                fileName,
+                clientName,
+                type: "PDF",
+              })
+            );
+          }
           setVakalatnamaFeedback({
             requestId,
             text: "Download started (Vedant-generated PDF).",
@@ -734,7 +885,7 @@ export default function LawyerDashboard() {
         setVakalatnamaLoadingId(null);
       }
     },
-    [lawyerId]
+    [lawyerId, acceptedCases]
   );
 
   const sendLawyerChatMessage = useCallback(
@@ -1621,6 +1772,10 @@ export default function LawyerDashboard() {
                                 Messages from the client (including Vakalatnama requests)
                                 appear here. Replies are visible on the client dashboard.
                               </p>
+                              <p className="text-[10px] text-muted-foreground mt-1 flex items-center gap-1">
+                                <Lock className="w-3 h-3 shrink-0" />
+                                Encrypted at rest (AES-256) and in transit (HTTPS).
+                              </p>
                             </div>
                             <div
                               ref={(el) => {
@@ -1757,9 +1912,90 @@ export default function LawyerDashboard() {
                                 <div>
                                   <dt className="text-muted-foreground">Next hearing</dt>
                                   <dd className="text-foreground">
-                                    {row.nextHearingDate ?? "—"}
+                                    {row.nextHearingDate
+                                      ? `${formatHearingDate(row.nextHearingDate)}${row.nextHearingTime ? ` · ${formatHearingTime(row.nextHearingTime)}` : ""}`
+                                      : "—"}
                                   </dd>
                                 </div>
+                              </dl>
+                              <div className="rounded-md border border-dashed border-primary/30 bg-primary/5 p-3 mb-3 space-y-3">
+                                <p className="text-[10px] font-semibold uppercase tracking-wide text-primary">
+                                  Schedule upcoming hearing (client-wise)
+                                </p>
+                                {row.acceptanceId <= 0 ? (
+                                  <p className="text-xs text-muted-foreground">
+                                    Hearing can be scheduled after the case is saved on the server.
+                                  </p>
+                                ) : (
+                                  <>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                      <label className="text-xs">
+                                        <span className="text-muted-foreground block mb-1">
+                                          Hearing date *
+                                        </span>
+                                        <input
+                                          type="date"
+                                          value={getHearingDraft(row).date}
+                                          onChange={(e) =>
+                                            updateHearingDraft(row.acceptanceId, {
+                                              date: e.target.value,
+                                            })
+                                          }
+                                          className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-xs"
+                                        />
+                                      </label>
+                                      <label className="text-xs">
+                                        <span className="text-muted-foreground block mb-1">
+                                          Time
+                                        </span>
+                                        <input
+                                          type="time"
+                                          value={getHearingDraft(row).time}
+                                          onChange={(e) =>
+                                            updateHearingDraft(row.acceptanceId, {
+                                              time: e.target.value,
+                                            })
+                                          }
+                                          className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-xs"
+                                        />
+                                      </label>
+                                      <label className="text-xs sm:col-span-2">
+                                        <span className="text-muted-foreground block mb-1">
+                                          Court / venue
+                                        </span>
+                                        <input
+                                          type="text"
+                                          value={getHearingDraft(row).court}
+                                          onChange={(e) =>
+                                            updateHearingDraft(row.acceptanceId, {
+                                              court: e.target.value,
+                                            })
+                                          }
+                                          placeholder="e.g. District Court, Mumbai"
+                                          className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-xs"
+                                        />
+                                      </label>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        lawyerId == null ||
+                                        hearingSavingId === row.acceptanceId
+                                      }
+                                      onClick={() => void saveClientHearing(row)}
+                                      className="inline-flex items-center gap-2 rounded-lg bg-primary text-primary-foreground px-3 py-2 text-xs font-medium hover:opacity-90 disabled:opacity-50"
+                                    >
+                                      {hearingSavingId === row.acceptanceId ? (
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                      ) : (
+                                        <Calendar className="w-4 h-4" />
+                                      )}
+                                      Save hearing
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs mb-3">
                                 <div className="sm:col-span-2">
                                   <dt className="text-muted-foreground">
                                     Case file created / updated
@@ -1807,24 +2043,43 @@ export default function LawyerDashboard() {
                 Upcoming Hearings
               </h3>
               <div className="space-y-3">
-                {upcomingHearings.map((hearing, index) => (
-                  <div key={index} className="p-3 bg-muted rounded-lg">
-                    <div className="flex items-start justify-between mb-2">
-                      <span className="text-xs font-semibold text-primary">
-                        {hearing.caseId}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {hearing.time}
-                      </span>
+                {upcomingHearings.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No upcoming hearings scheduled. Set a date under each accepted
+                    client&apos;s case file.
+                  </p>
+                ) : (
+                  upcomingHearings.map((hearing) => (
+                    <div
+                      key={hearing.acceptanceId}
+                      className="p-3 bg-muted rounded-lg"
+                    >
+                      <div className="flex items-start justify-between mb-2 gap-2">
+                        <span className="text-xs font-semibold text-primary line-clamp-2">
+                          {hearing.caseLabel}
+                        </span>
+                        {hearing.time ? (
+                          <span className="text-xs text-muted-foreground shrink-0 flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            {formatHearingTime(hearing.time)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-sm font-medium text-foreground">
+                        {hearing.client}
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {formatHearingDate(hearing.date)}
+                      </p>
+                      {hearing.court ? (
+                        <p className="text-xs text-muted-foreground mt-1 flex items-start gap-1">
+                          <MapPin className="w-3 h-3 shrink-0 mt-0.5" />
+                          {hearing.court}
+                        </p>
+                      ) : null}
                     </div>
-                    <p className="text-sm font-medium text-foreground">
-                      {hearing.client}
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      {hearing.date}
-                    </p>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </motion.div>
 
@@ -1840,24 +2095,34 @@ export default function LawyerDashboard() {
                 Recent Documents
               </h3>
               <div className="space-y-3">
-                {recentDocuments.map((doc, index) => (
-                  <div
-                    key={index}
-                    className="flex items-center justify-between p-3 bg-muted rounded-lg hover:bg-muted/80 transition-colors cursor-pointer"
-                  >
-                    <div className="flex-1">
-                      <p className="text-sm font-medium text-foreground">
-                        {doc.name}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {doc.date}
-                      </p>
+                {downloadedDocuments.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No documents downloaded yet. Vakalatnama PDFs you download from
+                    active cases will appear here.
+                  </p>
+                ) : (
+                  downloadedDocuments.map((doc) => (
+                    <div
+                      key={`${doc.requestId}-${doc.fileName}-${doc.downloadedAt}`}
+                      className="flex items-center justify-between p-3 bg-muted rounded-lg"
+                    >
+                      <div className="flex-1 min-w-0 pr-2">
+                        <p className="text-sm font-medium text-foreground truncate">
+                          {doc.fileName}
+                        </p>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {doc.clientName}
+                        </p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {formatIsoDateTime(doc.downloadedAt)}
+                        </p>
+                      </div>
+                      <span className="text-xs px-2 py-1 bg-background rounded font-medium text-foreground shrink-0">
+                        {doc.type}
+                      </span>
                     </div>
-                    <span className="text-xs px-2 py-1 bg-background rounded font-medium text-foreground">
-                      {doc.type}
-                    </span>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </motion.div>
           </div>
