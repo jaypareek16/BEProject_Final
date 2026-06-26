@@ -14,6 +14,8 @@ public interface LawyerRepo extends JpaRepository<Lawyer, Integer> {
 
     Lawyer findByEmail(String email);
 
+    Lawyer findByEmailIgnoreCase(String email);
+
     List<Lawyer> findByLawyerType(LawyerType lawyerType);
 
     @Query("SELECT l FROM Lawyer l WHERE " +

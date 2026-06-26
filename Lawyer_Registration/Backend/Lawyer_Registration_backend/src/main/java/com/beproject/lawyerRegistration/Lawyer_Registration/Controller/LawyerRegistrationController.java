@@ -15,6 +15,7 @@ import com.beproject.lawyerRegistration.Lawyer_Registration.Model.ApproveVakalat
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.PostCaseChatDto;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.PostCaseChatLawyerDto;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Model.RespondToClientRequestDto;
+import com.beproject.lawyerRegistration.Lawyer_Registration.Model.UpdateHearingDto;
 import com.beproject.lawyerRegistration.Lawyer_Registration.Service.LawyerService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Arrays;
 import java.util.List;
@@ -58,6 +60,12 @@ public class LawyerRegistrationController {
 
             log.info("Lawyer registered successfully with id={}", lawyer.getLawyer_id());
             return ResponseEntity.status(HttpStatus.CREATED).body(lawyer);
+        } catch (ResponseStatusException e) {
+            log.warn("Lawyer registration rejected: {}", e.getReason());
+            return ResponseEntity.status(e.getStatusCode()).body(e.getReason());
+        } catch (IllegalArgumentException e) {
+            log.warn("Lawyer registration validation failed: {}", e.getMessage());
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
         } catch (Exception e) {
             log.error("Failed to register lawyer with email={}", lawyerDTO.getEmail(), e);
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
@@ -134,6 +142,18 @@ public class LawyerRegistrationController {
         try {
             List<LawyerAcceptedCaseDto> list = service.getAcceptedCasesForLawyer(lawyerId);
             return ResponseEntity.ok(list);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @PostMapping("/accepted-cases/{acceptanceId}/hearing")
+    public ResponseEntity<?> updateClientHearing(
+            @PathVariable Long acceptanceId,
+            @RequestBody UpdateHearingDto body) {
+        try {
+            LawyerAcceptedCaseDto updated = service.updateClientHearing(acceptanceId, body);
+            return ResponseEntity.ok(updated);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
@@ -259,11 +279,11 @@ public class LawyerRegistrationController {
     public ResponseEntity<?> login(@RequestBody LoginRequest loginRequest){
         try {
             Lawyer lawyer = service.getLawyer(loginRequest);
-            if (lawyer != null) {
-                return ResponseEntity.ok(lawyer);
-            }
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body("Invalid credentials");
+            return ResponseEntity.ok(lawyer);
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).body(e.getReason());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body("Login failed: " + e.getMessage());

@@ -28,10 +28,13 @@ public class ClientRegistrationController {
     public ResponseEntity<?> clientLogin(@RequestBody LoginRequest loginRequest) {
         try {
             Client client = clientRegistrationService.login(loginRequest);
-            if (client != null) {
-                return ResponseEntity.ok(client);
-            }
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Invalid credentials");
+            return ResponseEntity.ok(client);
+        } catch (ResponseStatusException e) {
+            log.warn("Client login rejected: {}", e.getReason());
+            return ResponseEntity.status(e.getStatusCode()).body(e.getReason());
+        } catch (IllegalArgumentException e) {
+            log.warn("Client login validation failed: {}", e.getMessage());
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
         } catch (Exception e) {
             log.error("Client login failed", e);
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Login failed: " + e.getMessage());
@@ -47,6 +50,9 @@ public class ClientRegistrationController {
         } catch (ResponseStatusException e) {
             log.warn("Client registration rejected: {}", e.getReason());
             return ResponseEntity.status(e.getStatusCode()).body(e.getReason());
+        } catch (IllegalArgumentException e) {
+            log.warn("Client registration validation failed: {}", e.getMessage());
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
         } catch (Exception e) {
             log.error("Client registration failed", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)

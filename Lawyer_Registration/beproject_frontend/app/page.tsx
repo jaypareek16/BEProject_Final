@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { useState } from "react"
 import Link from "next/link"
 import { Loader2, Lock, Scale, User } from "lucide-react"
+import { validateLogin } from "@/lib/auth-validation"
 
 type Role = "client" | "lawyer"
 
@@ -19,6 +20,13 @@ export default function HomeLoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
+
+    const validationError = validateLogin(email, password)
+    if (validationError) {
+      setError(validationError)
+      return
+    }
+
     setLoading(true)
 
     const payload = { email: email.trim(), password }

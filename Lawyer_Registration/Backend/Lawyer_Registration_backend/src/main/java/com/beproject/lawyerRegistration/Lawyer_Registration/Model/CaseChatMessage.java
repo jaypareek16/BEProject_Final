@@ -27,7 +27,7 @@ public class CaseChatMessage {
     @Column(nullable = false, length = 20)
     private ChatSenderRole senderRole;
 
-    @Column(nullable = false, length = 4000)
+    @Column(nullable = false, length = 12000)
     private String body;
 
     @Column(nullable = false)

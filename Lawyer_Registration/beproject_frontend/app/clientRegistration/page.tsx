@@ -5,57 +5,76 @@ import type React from "react"
 import { motion } from "framer-motion"
 import { useState } from "react"
 import { ChevronRight, CheckCircle2 } from "lucide-react"
+import {
+  digitsOnly,
+  normalizePan,
+  validateClientStep1,
+  validateClientStep2,
+} from "@/lib/auth-validation"
 
 export default function ClientRegistration() {
   const [form, setForm] = useState<Record<string, string>>({})
   const [currentStep, setCurrentStep] = useState(1)
   const [isSubmitted, setIsSubmitted] = useState(false)
+  const [stepError, setStepError] = useState<string | null>(null)
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+    setStepError(null)
     setForm({ ...form, [e.target.name]: e.target.value })
   }
 
   const handleNext = () => {
+    const error = validateClientStep1(form)
+    if (error) {
+      setStepError(error)
+      return
+    }
+    setStepError(null)
     if (currentStep < 2) {
       setCurrentStep(currentStep + 1)
     }
   }
 
   const handleBack = () => {
+    setStepError(null)
     if (currentStep > 1) {
       setCurrentStep(currentStep - 1)
     }
   }
 
   const handleSubmit = async () => {
-    if (!form.password || String(form.password).length < 6) {
-      alert("Please set a password of at least 6 characters.")
+    const step1Error = validateClientStep1(form)
+    if (step1Error) {
+      setStepError(step1Error)
+      setCurrentStep(1)
       return
     }
-    if (form.password !== form.confirmPassword) {
-      alert("Passwords do not match.")
+    const step2Error = validateClientStep2(form)
+    if (step2Error) {
+      setStepError(step2Error)
       return
     }
+    setStepError(null)
 
     const clientData = {
       personalInfo: {
-        fullName: form.fullName || "",
-        dateOfBirth: form.dob || "",
-        email: form.email || "",
-        mobile: form.mobile || "",
-        gender: form.gender || "",
-        password: form.password || "",
+        fullName: form.fullName.trim(),
+        dateOfBirth: form.dob,
+        email: form.email.trim().toLowerCase(),
+        mobile: digitsOnly(form.mobile),
+        gender: form.gender,
+        password: form.password,
       },
       address: {
-        addressLine1: form.addressLine1 || "",
-        addressLine2: form.addressLine2 || "",
-        city: form.city || "",
-        state: form.state || "",
-        pincode: form.pincode || "",
+        addressLine1: form.addressLine1.trim(),
+        addressLine2: form.addressLine2?.trim() ?? "",
+        city: form.city.trim(),
+        state: form.state.trim(),
+        pincode: digitsOnly(form.pincode),
       },
       identification: {
-        aadhaarNumber: form.aadhaar || "",
-        panNumber: form.pan || "",
+        aadhaarNumber: digitsOnly(form.aadhaar),
+        panNumber: form.pan ? normalizePan(form.pan) : "",
       },
     }
 
@@ -284,6 +303,11 @@ export default function ClientRegistration() {
             )}
 
             {/* Action Buttons */}
+            {stepError && (
+              <p className="text-sm text-destructive rounded-lg bg-destructive/10 px-3 py-2 mt-6">
+                {stepError}
+              </p>
+            )}
             <div className="flex gap-3 mt-8">
               {currentStep > 1 && (
                 <button

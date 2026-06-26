@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server"
+import { rateLimitResponse } from "@/lib/rate-limit"
 
 /** Server-side proxy avoids browser CORS issues when calling the Spring app. */
 const BACKEND =
   process.env.BACKEND_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8081"
 
 export async function POST(request: Request) {
+  const limited = rateLimitResponse(request, "auth")
+  if (limited) return limited
+
   let body: unknown
   try {
     body = await request.json()

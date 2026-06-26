@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getBareActsBotUrl } from "@/lib/bare-acts-bot-url"
+import { rateLimitResponse } from "@/lib/rate-limit"
 
 /**
  * BE_project_bot (`vedant_project/BE_project_bot/api_server.py`):
@@ -8,6 +9,9 @@ import { getBareActsBotUrl } from "@/lib/bare-acts-bot-url"
 export const dynamic = "force-dynamic"
 
 export async function POST(request: NextRequest) {
+  const limited = rateLimitResponse(request, "ai")
+  if (limited) return limited
+
   let body: unknown
   try {
     body = await request.json()

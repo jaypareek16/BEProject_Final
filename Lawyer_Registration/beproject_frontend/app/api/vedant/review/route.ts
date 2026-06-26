@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getVedantServiceUrl } from "@/lib/vedant-service-url"
+import { rateLimitResponse } from "@/lib/rate-limit"
 
 export async function POST(request: NextRequest) {
+  const limited = rateLimitResponse(request, "ai")
+  if (limited) return limited
+
   let body: unknown
   try {
     body = await request.json()
