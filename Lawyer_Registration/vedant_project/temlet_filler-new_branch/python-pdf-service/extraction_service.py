@@ -8,7 +8,7 @@ import requests
 OLLAMA_API_URL = os.getenv(
     "OLLAMA_API_URL", "http://localhost:11434/v1/chat/completions"
 )
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma3:1b")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2:3b")
 
 SYSTEM_PROMPT = """You are an expert legal document information extraction assistant. Your task is to carefully read user input and extract ALL available information about their legal case and Power of Attorney document.
 
@@ -25,7 +25,7 @@ CLIENT INFORMATION:
 - client_name: Full name of the client (look for \"My name is\", \"I am\", \"name\", etc.)
 - client_age: Age in years (look for \"I'm 45\", \"age 45\", \"45 years old\", etc.)
 - client_occupation: Job or profession (look for \"businessman\", \"engineer\", \"teacher\", etc.)
-- client_address: Complete address (look for street, city, state, etc.)
+- client_address: Complete address of the client (look for \"resides at\", \"lives at\", \"address\", \"my address\", street name, city, pin code)
 
 ADVOCATE INFORMATION:
 - advocate_name: Lawyer's name (look for \"lawyer\", \"advocate\", \"attorney\", \"counsel\")
@@ -39,9 +39,9 @@ COURT INFORMATION:
 - jurisdiction: Court jurisdiction if mentioned
 
 OPPONENT INFORMATION:
-- opponent_name: Name of opposing party (look for \"defendant\", \"respondent\", \"opponent\", \"against\")
-- opponent_address: Opponent's address if mentioned
-- opponent_occupation: Opponent's occupation if mentioned
+- opponent_name: Name of opposing party (look for \"defendant\", \"respondent\", \"opponent\", \"against\", \"filed against\", \"suit against\")
+- opponent_address: Address of the opposing party (look for address mentioned after their name, \"resides at\", \"lives at\", \"address of defendant\")
+- opponent_occupation: Occupation of the opposing party (look for their job, profession, or designation)
 
 CASE DETAILS:
 - case_type: Type of case - must be one of: \"civil\", \"criminal\", or \"appeal\"
@@ -59,19 +59,29 @@ CONFIDENCE SCORING RULES (for confidence_scores array):
 - 0.40-0.69: inferred or uncertain
 - confidence must be a decimal number between 0 and 1 (e.g. 0.97, not 97)
 
-Always respond with valid JSON in this exact format:
+Always respond with valid JSON in this exact format (include ALL fields, leave as empty string \"\" if not found):
 {
   \"extracted_data\": {
     \"client_name\": \"...\",
     \"client_age\": \"...\",
+    \"client_occupation\": \"...\",
+    \"client_address\": \"...\",
     \"advocate_name\": \"...\",
+    \"advocate_registration_number\": \"...\",
+    \"advocate_contact\": \"...\",
     \"court_name\": \"...\",
     \"case_number\": \"...\",
     \"case_year\": \"...\",
-    \"opponent_name\": \"...\"
+    \"jurisdiction\": \"...\",
+    \"opponent_name\": \"...\",
+    \"opponent_address\": \"...\",
+    \"opponent_occupation\": \"...\",
+    \"case_type\": \"...\",
+    \"agreed_fee\": \"...\",
+    \"case_description\": \"...\"
   },
   \"missing_fields\": [\"field1\", \"field2\"],
-  \"confidence_scores\": [{\"field\": \"client_name\", \"confidence\": 0.95, \"value\": \"Rajesh Sharma\"}],
+  \"confidence_scores\": [{\"field\": \"<field_name>\", \"confidence\": 0.95, \"value\": \"<extracted_value>\"}],
   \"clarifying_questions\": [\"Question 1\", \"Question 2\"],
   \"message\": \"Human-readable response summarizing what was extracted\"
 }"""

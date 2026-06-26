@@ -478,11 +478,12 @@ export default function ClientDashboard() {
       setVedantError(null)
       try {
         if (!hasAny) {
-          const transcript = msgs.map((m) => `${m.senderRole}: ${m.body}`).join("\n\n")
+          // Use only the last CLIENT message for initial extraction — sending the
+          // full chat transcript causes the LLM to bleed values from earlier turns.
           const res = await fetch("/api/vedant/extract", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message: transcript }),
+            body: JSON.stringify({ message: lastClientMessage }),
           })
           const text = await res.text()
           let json: {
@@ -506,7 +507,11 @@ export default function ClientDashboard() {
           }
         } else {
           const prevPayload = toClarifyPreviousData(extractedRef.current)
-          const history = msgs.map((m) => ({
+          // Only send recent messages as history — sending all messages risks
+          // bleeding extracted values from earlier unrelated chat turns.
+          const HISTORY_WINDOW = 10
+          const recentMsgs = msgs.slice(-HISTORY_WINDOW)
+          const history = recentMsgs.map((m) => ({
             role: (m.senderRole === "CLIENT" ? "user" : "assistant") as
               | "user"
               | "assistant",

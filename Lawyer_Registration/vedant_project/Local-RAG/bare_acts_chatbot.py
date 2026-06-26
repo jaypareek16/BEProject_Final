@@ -13,7 +13,7 @@ from embedder import BareActsEmbedder
 PERSIST_DIR = os.environ.get("BARE_ACTS_INDEX_DIR", "bare_acts_index")
 COLLECTION_NAME = os.environ.get("BARE_ACTS_COLLECTION", "bare_acts_collection")
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
-GEN_MODEL = os.environ.get("MODEL", "gemma3:1b")
+GEN_MODEL = os.environ.get("MODEL", "llama3.2:3b")
 TOP_K = int(os.environ.get("TOP_K", "5"))
 MAX_CONTEXT_CHARS = int(os.environ.get("MAX_CONTEXT_CHARS", "8000"))
 TEMPERATURE = float(os.environ.get("TEMPERATURE", "0.2"))
